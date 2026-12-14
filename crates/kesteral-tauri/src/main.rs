@@ -6,7 +6,7 @@ mod state;
 
 use kesteral_core::models::{Settings, Theme};
 use kesteral_core::paths::DataPaths;
-use kesteral_core::{db, settings};
+use kesteral_core::{db, files, settings};
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
@@ -56,7 +56,9 @@ fn main() {
         .setup(|app| {
             let paths = data_paths(app.handle())?;
             paths.ensure()?;
-            let conn = db::open(&paths.db())?;
+            let conn = db::open(&paths.db(), &paths.backups())?;
+            // Older files of a type the app now understands (such as audio) get recognised.
+            let _ = files::refresh_unknown_types(&conn, &paths);
             let saved = settings::load(&paths.settings());
 
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

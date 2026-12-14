@@ -13,6 +13,7 @@ use crate::viewer::{FileThumb, Viewer};
 enum Filter {
     All,
     Photos,
+    Audio,
     Documents,
 }
 
@@ -21,7 +22,8 @@ impl Filter {
         match self {
             Filter::All => true,
             Filter::Photos => f.kind() == FileKind::Image,
-            Filter::Documents => f.kind() != FileKind::Image,
+            Filter::Audio => f.kind() == FileKind::Audio,
+            Filter::Documents => !matches!(f.kind(), FileKind::Image | FileKind::Audio),
         }
     }
 }
@@ -69,7 +71,7 @@ pub fn Files() -> impl IntoView {
                 />
             </label>
             <div class="seg" role="radiogroup" aria-label="Show">
-                {[(Filter::All, "All"), (Filter::Photos, "Photos"), (Filter::Documents, "Documents")]
+                {[(Filter::All, "All"), (Filter::Photos, "Photos"), (Filter::Audio, "Audio"), (Filter::Documents, "Documents")]
                     .into_iter()
                     .map(|(f, label)| view! {
                         <button

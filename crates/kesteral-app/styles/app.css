@@ -2051,3 +2051,44 @@ button.tile-thumb:hover {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Audio player ---------- */
+
+.viewer-audio {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  width: min(var(--modal-w), 100%);
+  padding: var(--sp-8) var(--sp-6);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-box);
+  background: var(--panel);
+  text-align: center;
+}
+.viewer-audio-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--avatar-lg);
+  height: var(--avatar-lg);
+  border-radius: var(--radius-box);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.viewer-audio-icon .icon {
+  width: 26px;
+  height: 26px;
+}
+.viewer-audio-name {
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viewer-audio-player {
+  width: 100%;
+}

@@ -110,6 +110,7 @@ fn FileView(file: FileItem) -> impl IntoView {
             }
             .into_any()
         }
+        FileKind::Audio => view! { <AudioView file=file /> }.into_any(),
         FileKind::Other => {
             let id = file.id;
             view! {
@@ -129,6 +130,48 @@ fn FileView(file: FileItem) -> impl IntoView {
     }
 }
 
+/// Player for audio. Formats the window can't play (WMA, AIFF, AMR, MIDI)
+/// offer to open in another app instead.
+#[component]
+fn AudioView(file: FileItem) -> impl IntoView {
+    let toasts = use_toasts();
+    let unplayable = RwSignal::new(false);
+    let id = file.id;
+    let open_elsewhere = move |_| {
+        spawn_local(async move {
+            if let Err(e) = api::open_file_externally(id).await {
+                toasts.error(e)
+            }
+        })
+    };
+    view! {
+        <div class="viewer-audio">
+            <span class="viewer-audio-icon"><Icon name=IconName::Audio /></span>
+            <p class="viewer-audio-name selectable">{file.original_name.clone()}</p>
+            <Show
+                when=move || !unplayable.get()
+                fallback=move || view! {
+                    <p class="muted">"This audio format can't play here."</p>
+                    <button class="btn primary" on:click=open_elsewhere>
+                        <Icon name=IconName::External small=true />
+                        "Open in another app"
+                    </button>
+                }
+            >
+                <audio
+                    class="viewer-audio-player"
+                    controls
+                    autoplay
+                    preload="metadata"
+                    src=api::file_url(&file.sha256)
+                    aria-label=format!("Play {}", file.original_name)
+                    on:error=move |_| unplayable.set(true)
+                ></audio>
+            </Show>
+        </div>
+    }
+}
+
 /// Square preview: the photo's thumbnail, or an icon with the file extension.
 #[component]
 pub fn FileThumb(file: FileItem) -> impl IntoView {
@@ -144,6 +187,7 @@ pub fn FileThumb(file: FileItem) -> impl IntoView {
         let icon = match file.kind() {
             FileKind::Image => IconName::Image,
             FileKind::Text => IconName::Note,
+            FileKind::Audio => IconName::Audio,
             _ => IconName::File,
         };
         view! {

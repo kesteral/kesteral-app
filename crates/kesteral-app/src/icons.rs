@@ -32,6 +32,7 @@ pub enum IconName {
     Check,
     Tag,
     Info,
+    Audio,
 }
 
 impl IconName {
@@ -101,6 +102,9 @@ impl IconName {
                 r#"<path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1 1 0 0 1 0 1.4l-7.2 7.2a1 1 0 0 1-1.4 0z"/><circle cx="8" cy="8" r="1.3"/>"#
             }
             IconName::Info => r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.2"/><path d="M12 7.8h.01"/>"#,
+            IconName::Audio => {
+                r#"<path d="M4 10v4"/><path d="M8 7v10"/><path d="M12 4v16"/><path d="M16 8v8"/><path d="M20 11v2"/>"#
+            }
         }
     }
 }

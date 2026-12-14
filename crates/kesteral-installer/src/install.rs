@@ -272,6 +272,29 @@ mod tests {
     }
 
     #[test]
+    fn updating_never_touches_user_data() {
+        let tmp = tempfile::tempdir().unwrap();
+        let places = test_places(tmp.path());
+        let dir = places.local.join("Programs").join("Kesteral");
+        let opts = Options { dir: dir.clone(), desktop: false, start_menu: false };
+        install(&places, &opts, b"app v1", b"uninstaller", "0.1.0", &|_, _| {}).unwrap();
+
+        let data = places.user_data();
+        std::fs::create_dir_all(data.join("vault").join("ab")).unwrap();
+        std::fs::write(data.join("kesteral.db"), b"people").unwrap();
+        std::fs::write(data.join("vault").join("ab").join("abc"), b"photo").unwrap();
+        std::fs::write(data.join("settings.json"), b"{}").unwrap();
+
+        let exe = install(&places, &opts, b"app v2", b"uninstaller", "0.2.0", &|_, _| {}).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"app v2");
+        assert_eq!(installed(&places).unwrap().version, "0.2.0");
+        assert_eq!(std::fs::read(data.join("kesteral.db")).unwrap(), b"people");
+        assert_eq!(std::fs::read(data.join("vault").join("ab").join("abc")).unwrap(), b"photo");
+        assert_eq!(std::fs::read(data.join("settings.json")).unwrap(), b"{}");
+        uninstall(&places, &dir, false).unwrap();
+    }
+
+    #[test]
     fn uninstall_only_removes_our_files() {
         let tmp = tempfile::tempdir().unwrap();
         let places = test_places(tmp.path());

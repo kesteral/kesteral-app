@@ -102,7 +102,7 @@ pub fn FilesTab(photos: bool) -> impl IntoView {
     let (title, add_label, empty_text, accept) = if photos {
         ("Pictures", "Add pictures", "Drop photos anywhere on this window, or choose Add pictures.", "image/*")
     } else {
-        ("Files", "Add files", "Drop documents anywhere on this window, or choose Add files.", "")
+        ("Files", "Add files", "Drop documents or audio anywhere on this window, or choose Add files.", "")
     };
 
     view! {

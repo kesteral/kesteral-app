@@ -314,6 +314,7 @@ pub enum FileKind {
     Image,
     Pdf,
     Text,
+    Audio,
     Other,
 }
 
@@ -324,6 +325,7 @@ impl FileKind {
             "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" => FileKind::Image,
             "application/pdf" => FileKind::Pdf,
             _ if base.starts_with("text/") || base == "application/json" => FileKind::Text,
+            _ if base.starts_with("audio/") => FileKind::Audio,
             _ => FileKind::Other,
         }
     }
@@ -333,6 +335,7 @@ impl FileKind {
             FileKind::Image => "Photo",
             FileKind::Pdf => "PDF",
             FileKind::Text => "Text",
+            FileKind::Audio => "Audio",
             FileKind::Other => "File",
         }
     }
@@ -448,6 +451,7 @@ mod tests {
         assert_eq!(FileKind::from_mime("application/pdf"), FileKind::Pdf);
         assert_eq!(FileKind::from_mime("text/plain; charset=utf-8"), FileKind::Text);
         assert_eq!(FileKind::from_mime("application/octet-stream"), FileKind::Other);
+        assert_eq!(FileKind::from_mime("audio/mpeg"), FileKind::Audio);
     }
 
     #[test]

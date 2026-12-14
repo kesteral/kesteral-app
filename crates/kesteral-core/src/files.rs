@@ -16,7 +16,7 @@ use crate::media::{self, Analysis};
 use crate::models::{Confidence, FileInfo, FileItem, FileKind, FileRow, LinkInput, PersonRef};
 use crate::paths::DataPaths;
 use crate::people::{clean, touch};
-use crate::vault::{blob_path, sniff_mime, thumb_path};
+use crate::vault::{audio_mime_from_name, blob_path, sniff_mime, thumb_path};
 use crate::{Error, Result};
 
 /// Largest text file shown in the viewer.
@@ -102,7 +102,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn finish(paths: &DataPaths, sha: String, size: i64, head: &[u8], name: &str) -> Result<Prepared> {
-    let mime = sniff_mime(head).to_string();
+    let mut mime = sniff_mime(head);
+    if mime == "application/octet-stream" {
+        mime = audio_mime_from_name(name).unwrap_or(mime);
+    }
+    let mime = mime.to_string();
     let thumb = thumb_path(&paths.thumbnails(), &sha).ok_or_else(|| Error::Invalid("Bad file name.".into()))?;
     // A thumbnail means this photo was read before; its row already holds the details.
     let analysis = if FileKind::from_mime(&mime) == FileKind::Image && !thumb.exists() {
@@ -119,6 +123,30 @@ fn finish(paths: &DataPaths, sha: String, size: i64, head: &[u8], name: &str) ->
         name: clean_file_name(name),
         analysis,
     })
+}
+
+/// Files stored before a type was recognised (such as audio) get their real
+/// type from their first bytes or name. Returns how many changed.
+pub fn refresh_unknown_types(conn: &Connection, paths: &DataPaths) -> Result<usize> {
+    let unknown: Vec<(i64, String, String)> = conn
+        .prepare("SELECT id, sha256, original_name FROM file WHERE mime = 'application/octet-stream'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut changed = 0;
+    for (id, sha, name) in unknown {
+        let Some(blob) = blob_path(&paths.vault(), &sha) else { continue };
+        let mut head = Vec::with_capacity(512);
+        let Ok(file) = std::fs::File::open(blob) else { continue };
+        file.take(512).read_to_end(&mut head)?;
+        let mut mime = sniff_mime(&head);
+        if mime == "application/octet-stream" {
+            mime = audio_mime_from_name(&name).unwrap_or(mime);
+        }
+        if mime != "application/octet-stream" {
+            changed += conn.execute("UPDATE file SET mime = ?1 WHERE id = ?2", params![mime, id])?;
+        }
+    }
+    Ok(changed)
 }
 
 pub fn prepare_path(paths: &DataPaths, path: &Path) -> Result<Prepared> {
@@ -406,6 +434,22 @@ mod tests {
         let mut buf = io::Cursor::new(Vec::new());
         img.write_to(&mut buf, ImageFormat::Png).unwrap();
         buf.into_inner()
+    }
+
+    #[test]
+    fn audio_is_recognised_now_and_for_older_files() {
+        let (_tmp, paths, conn, a, _) = setup();
+        let mp3 = prepare_bytes(&paths, "call.mp3", b"ID3\x04\x00\x00\x00\x00\x00\x00frames").unwrap();
+        assert_eq!(mp3.mime, "audio/mpeg");
+        let memo = prepare_bytes(&paths, "memo.m4a", b"\x00\x01\x02\x03\x00\x00 odd start").unwrap();
+        assert_eq!(memo.mime, "audio/mp4", "falls back to the file name");
+        attach(&conn, a, &memo).unwrap();
+
+        // Pretend it was stored before audio was recognised.
+        conn.execute("UPDATE file SET mime = 'application/octet-stream'", []).unwrap();
+        assert_eq!(refresh_unknown_types(&conn, &paths).unwrap(), 1);
+        assert_eq!(list_for_person(&conn, a).unwrap()[0].kind(), FileKind::Audio);
+        assert_eq!(refresh_unknown_types(&conn, &paths).unwrap(), 0);
     }
 
     fn vault_files(paths: &DataPaths) -> usize {

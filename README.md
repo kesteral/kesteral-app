@@ -10,6 +10,7 @@ Everything stays on your computer: no account, no cloud, no telemetry. The setup
 1. Download `Kesteral-Setup-<version>.exe` from the [Releases](../../releases) page.
 2. Run it and choose **Install**. No admin rights are needed; it installs for your Windows user only.
 
+Updating never touches your data. Before a new version changes how the data is stored, Kesteral saves a copy of it in `backups`.
 To update, run any setup file. It checks the Releases page and, if there's a newer version, downloads that one
 and installs it instead. Offline, it installs the version it carries. Your data is kept.
 This check is the only time anything from Kesteral goes online; the app itself never does.
@@ -29,7 +30,8 @@ Kesteral needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which 
   each with its own ID field and profile link, plus optional login details.
 - **Where I found it, Found on, and Not sure / Probably / Sure** on every detail, account and file.
 - **Pictures and files**: drag and drop onto the window. Each file is stored once, however many people it's on.
-  Photos get thumbnails and their camera details (date taken, GPS, camera). Includes a photo viewer, a PDF viewer and a text viewer.
+  Photos get thumbnails and their camera details (date taken, GPS, camera). Includes a photo viewer, a PDF viewer, a text viewer and an audio player
+  (MP3, WAV, OGG, Opus, FLAC, AAC, M4A and WebM; other audio files open in another app).
 - **Notes** in Markdown with a live preview.
 - **Search**: forgiving search for detail types, sites and details ("mail" finds Email, "insta" finds Instagram).
 - Dark and light themes.
