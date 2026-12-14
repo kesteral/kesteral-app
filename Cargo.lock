@@ -2166,7 +2166,7 @@ dependencies = [
 
 [[package]]
 name = "kesteral-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
@@ -2183,7 +2183,7 @@ dependencies = [
 
 [[package]]
 name = "kesteral-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "kamadak-exif",
@@ -2198,7 +2198,7 @@ dependencies = [
 
 [[package]]
 name = "kesteral-installer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "mslnk",
@@ -2215,7 +2215,7 @@ dependencies = [
 
 [[package]]
 name = "kesteral-tauri"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kesteral-core",
  "serde",
