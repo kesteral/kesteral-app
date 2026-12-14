@@ -12,8 +12,7 @@ data/
 *.db-shm
 
 # Personal working notes
-/prompt.md
-/step5.md
+/CLAUDE.md
 /anti-slop/
 
 # Editors and OS
