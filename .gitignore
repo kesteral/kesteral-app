@@ -1,0 +1,24 @@
+# Build output
+/target
+/dist
+/crates/kesteral-app/dist
+/crates/kesteral-tauri/gen
+/crates/kesteral-installer/gen
+
+# Your data never goes in the repo
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Personal working notes
+/prompt.md
+/step5.md
+/anti-slop/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store

@@ -1,0 +1,33 @@
+[package]
+name = "kesteral-installer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The setup program. Its window is a borderless box drawn with web tech, like the app.
+[[bin]]
+name = "kesteral-setup"
+path = "src/main.rs"
+
+# Build step: appends the compressed app to the setup program.
+[[bin]]
+name = "pack"
+path = "src/bin/pack.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-plugin-dialog = "2"
+flate2 = "1"
+mslnk = "0.1"
+winreg = "0.55"
+sha2 = "0.10"
+# Only used to ask GitHub for a newer setup file.
+ureq = "2"
+
+[dev-dependencies]
+tempfile = "3"
