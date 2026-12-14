@@ -19,5 +19,10 @@ jobs:
         run: |
           cargo clippy --workspace --exclude kesteral-app --all-targets -- -D warnings
           cargo clippy -p kesteral-app --target wasm32-unknown-unknown -- -D warnings
+      # The shell embeds the built UI; tests only need the folder to exist.
       - name: Test
-        run: cargo test --workspace
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force crates/kesteral-app/dist | Out-Null
+          Set-Content crates/kesteral-app/dist/index.html '<!DOCTYPE html>'
+          cargo test --workspace
