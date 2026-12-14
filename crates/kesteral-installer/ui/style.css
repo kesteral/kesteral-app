@@ -20,8 +20,9 @@
   --accent: #8b5cf6;
   --accent-hover: #9d74f8;
   --accent-text: #9d74f8;
-  --accent-fill: #7c3aed;
-  --accent-fill-hover: #6d28d9;
+  --accent-soft-hover: rgba(139, 92, 246, 0.22);
+  --accent-line: rgba(139, 92, 246, 0.4);
+  --accent-line-hover: rgba(139, 92, 246, 0.6);
   --accent-soft: rgba(139, 92, 246, 0.14);
   --on-accent: #ffffff;
   --focus-ring: rgba(139, 92, 246, 0.55);
@@ -252,6 +253,10 @@ h1 {
   gap: 8px;
   margin-top: auto;
 }
+.foot .btn {
+  justify-content: center;
+  min-width: 108px;
+}
 .btn {
   display: inline-flex;
   align-items: center;
@@ -272,13 +277,13 @@ h1 {
   background: var(--hover);
 }
 .btn.primary {
-  border-color: var(--accent-fill);
-  background: var(--accent-fill);
-  color: var(--on-accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--text);
 }
 .btn.primary:hover {
-  border-color: var(--accent-fill-hover);
-  background: var(--accent-fill-hover);
+  border-color: var(--accent-line-hover);
+  background: var(--accent-soft-hover);
 }
 .btn.danger {
   border-color: var(--danger-fill);

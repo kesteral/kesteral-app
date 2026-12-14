@@ -411,13 +411,16 @@ input {
   border-color: var(--border-strong);
 }
 .btn.primary {
-  border-color: var(--accent-fill);
-  background: var(--accent-fill);
-  color: var(--on-accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.btn.primary .icon {
+  color: var(--accent-text);
 }
 .btn.primary:hover {
-  border-color: var(--accent-fill-hover);
-  background: var(--accent-fill-hover);
+  border-color: var(--accent-line-hover);
+  background: var(--accent-soft-hover);
 }
 .btn.icon-only {
   width: var(--control-h);
@@ -1154,6 +1157,17 @@ input[type="date"] {
   gap: var(--sp-2);
   padding: var(--sp-3) var(--sp-5);
   border-top: var(--border-w) solid var(--border);
+}
+.modal-foot .btn {
+  justify-content: center;
+  min-width: var(--foot-btn-w);
+  border-color: var(--border-strong);
+}
+.modal-foot .btn.primary {
+  border-color: var(--accent-line);
+}
+.modal-foot .btn.primary:hover {
+  border-color: var(--accent-line-hover);
 }
 
 @keyframes fade-in {
