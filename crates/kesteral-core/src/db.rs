@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_people_files.sql"),
     include_str!("../migrations/0003_detail_fields.sql"),
+    include_str!("../migrations/0004_voice_messages.sql"),
 ];
 
 /// Opens the database file. Before a newer version changes the database's

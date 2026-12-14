@@ -1771,6 +1771,12 @@ button.tile-thumb:hover {
   border-radius: var(--radius-box);
   user-select: none;
 }
+.viewer-video {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-box);
+  background: var(--viewer-bg);
+}
 .viewer-frame {
   width: 100%;
   height: 100%;
@@ -2164,6 +2170,55 @@ button.tag {
   background: none;
   cursor: pointer;
 }
-.tag.chip.faded {
-  opacity: 0.5;
+
+/* ---------- Right-click menu ---------- */
+
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+}
+.context-menu {
+  position: fixed;
+  z-index: 56;
+  display: flex;
+  flex-direction: column;
+  min-width: 210px;
+  padding: var(--sp-1);
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-box);
+  background: var(--panel-raised);
+  box-shadow: var(--shadow-pop);
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--control-h);
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-box);
+  background: none;
+  color: var(--text-body);
+  font: inherit;
+  font-size: var(--fs-md);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+.menu-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.menu-item:disabled {
+  color: var(--text-faint);
+  cursor: not-allowed;
+}
+.menu-item .icon {
+  color: var(--text-muted);
 }

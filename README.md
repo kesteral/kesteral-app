@@ -30,9 +30,11 @@ Kesteral needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which 
 - **Where I found it, Found on, and Not sure / Probably / Sure** on every detail, account and file.
 - **Pictures and files**: drag and drop onto the window. Each file is stored once, however many people it's on.
   Photos get thumbnails and their camera details (date taken, GPS, camera). Includes a photo viewer, a PDF viewer, a text viewer and an audio player
-  (MP3, WAV, OGG, Opus, FLAC, AAC, M4A and WebM; other audio files open in another app).
+  (MP3, WAV, OGG, Opus, FLAC, AAC, M4A and WebM; other audio files open in another app), and a video player (MP4, MOV, WebM).
+- **Voice messages**: each profile has a Voice messages tab. Add recordings there, or right-click a video or recording and
+  choose **Convert to MP3**. The sound is converted on your computer and the MP3 keeps where you found the original.
 - **User search**: pick a person and look their usernames up on about 50 websites (GitHub, X, YouTube, Roblox, Steam,
-  Twitch, Telegram and more). It asks before going online every time, and only the username is sent. Accounts it finds can
+  Twitch, Telegram and more). It asks once before it first goes online, and only the username is sent. Accounts it finds can
   be added to the profile as Not sure. Sites that don't allow automatic checks, like Instagram and TikTok, get one-click links.
 - **Notes** in Markdown with a live preview.
 - **Search**: forgiving search for detail types, sites and details ("mail" finds Email, "insta" finds Instagram).

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use kesteral_core::usersearch::{self, Check, Hit, Lookup, Outcome, MAX_USERNAMES};
+use kesteral_core::usersearch::{self, Check, Hit, Lookup, Outcome};
 use tauri::{AppHandle, Emitter};
 
 pub const EVENT: &str = "user-search";
@@ -30,7 +30,6 @@ pub fn run(app: &AppHandle, run: u32, usernames: &[String]) -> Result<usize, Str
     if usernames.is_empty() {
         return Err("Add a username to search for. Use letters, numbers, dots, dashes or underscores.".into());
     }
-    let usernames = &usernames[..usernames.len().min(MAX_USERNAMES)];
     CURRENT.store(run, Ordering::SeqCst);
     let live = || CURRENT.load(Ordering::SeqCst) == run;
 
@@ -115,6 +114,7 @@ mod tests {
             ("GitHub", "torvalds"), ("X (Twitter)", "jack"), ("Roblox", "builderman"), ("Steam", "gabelogannewell"),
             ("Twitch", "ninja"), ("Telegram", "durov"), ("Trello", "trello"), ("YouTube", "mkbhd"), ("Chess.com", "hikaru"),
             ("Wikipedia", "Jimbo_Wales"), ("GitLab", "gitlab-bot"), ("Duolingo", "luis"), ("Hacker News", "pg"),
+            ("TikTok", "khaby.lame"),
         ];
         let mut wrong = Vec::new();
         std::thread::scope(|s| {

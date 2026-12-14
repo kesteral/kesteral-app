@@ -14,6 +14,7 @@ enum Filter {
     All,
     Photos,
     Audio,
+    Video,
     Documents,
 }
 
@@ -23,7 +24,8 @@ impl Filter {
             Filter::All => true,
             Filter::Photos => f.kind() == FileKind::Image,
             Filter::Audio => f.kind() == FileKind::Audio,
-            Filter::Documents => !matches!(f.kind(), FileKind::Image | FileKind::Audio),
+            Filter::Video => f.kind() == FileKind::Video,
+            Filter::Documents => !matches!(f.kind(), FileKind::Image | FileKind::Audio | FileKind::Video),
         }
     }
 }
@@ -71,7 +73,7 @@ pub fn Files() -> impl IntoView {
                 />
             </label>
             <div class="seg" role="radiogroup" aria-label="Show">
-                {[(Filter::All, "All"), (Filter::Photos, "Photos"), (Filter::Audio, "Audio"), (Filter::Documents, "Documents")]
+                {[(Filter::All, "All"), (Filter::Photos, "Photos"), (Filter::Audio, "Audio"), (Filter::Video, "Videos"), (Filter::Documents, "Documents")]
                     .into_iter()
                     .map(|(f, label)| view! {
                         <button

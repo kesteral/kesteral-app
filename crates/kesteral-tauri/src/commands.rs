@@ -10,7 +10,7 @@ use kesteral_core::models::{
 };
 use kesteral_core::paths::DataPaths;
 use kesteral_core::rusqlite::Connection;
-use kesteral_core::{dashboard, notes, people, points, settings};
+use kesteral_core::{convert, dashboard, notes, people, points, settings, vault};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, State};
@@ -179,6 +179,30 @@ pub fn remove_file(state: State<'_, AppState>, person_id: i64, file_id: i64) -> 
     files::remove_from_person(&*db(&state)?, &state.paths, person_id, file_id).map_err(err)
 }
 
+/// Moves a file into Voice messages, or back to Files.
+#[tauri::command]
+pub fn set_file_voice(state: State<'_, AppState>, person_id: i64, file_id: i64, voice: bool) -> CmdResult<()> {
+    files::set_voice(&*db(&state)?, person_id, file_id, voice).map_err(err)
+}
+
+/// Makes an MP3 from a video's or recording's sound and adds it to Voice messages.
+#[tauri::command]
+pub async fn convert_to_mp3(state: State<'_, AppState>, person_id: i64, file_id: i64) -> CmdResult<()> {
+    let (sha, name) = files::stored(&*db(&state)?, file_id).map_err(err)?;
+    let source = vault::blob_path(&state.paths.vault(), &sha).ok_or("This file no longer exists.")?;
+    let data = state.paths.clone();
+    // Decoding and encoding take a while, so the database stays free meanwhile.
+    let prepared = tauri::async_runtime::spawn_blocking(move || {
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+        let mp3 = convert::to_mp3(&source, ext.as_deref())?;
+        files::prepare_bytes(&data, &files::mp3_name(&name), &mp3)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)?;
+    files::attach_converted(&*db(&state)?, person_id, file_id, &prepared).map_err(err)
+}
+
 #[derive(Serialize)]
 pub struct TextPreview {
     text: String,
@@ -200,11 +224,12 @@ fn add_prepared(
     state: &AppState,
     person_id: i64,
     prepared: Vec<(String, kesteral_core::Result<Prepared>)>,
+    voice: bool,
 ) -> CmdResult<AddFilesResult> {
     let mut result = AddFilesResult::default();
     let conn = db(state)?;
     for (name, p) in prepared {
-        match p.and_then(|p| files::attach(&conn, person_id, &p)) {
+        match p.and_then(|p| files::attach_as(&conn, person_id, &p, voice)) {
             Ok(true) => result.added += 1,
             Ok(false) => result.already += 1,
             Err(_) => result.failed.push(name),
@@ -245,13 +270,14 @@ pub async fn add_files_from_paths(
     state: State<'_, AppState>,
     person_id: i64,
     paths: Vec<String>,
+    voice: Option<bool>,
 ) -> CmdResult<AddFilesResult> {
     let data = state.paths.clone();
     let sources = paths.into_iter().map(PathBuf::from).collect();
     let prepared = tauri::async_runtime::spawn_blocking(move || prepare_many(&data, sources))
         .await
         .map_err(err)?;
-    add_prepared(&state, person_id, prepared)
+    add_prepared(&state, person_id, prepared, voice.unwrap_or(false))
 }
 
 /// Files picked with the "Add files" button arrive as raw bytes, with the person and name in headers.
@@ -264,6 +290,7 @@ pub async fn upload_file(state: State<'_, AppState>, request: Request<'_>) -> Cm
     let person_id: i64 = header("x-person-id").and_then(|v| v.parse().ok()).ok_or("Missing person.")?;
     let name = header("x-file-name").map(|n| percent_decode(&n)).unwrap_or_default();
     let as_photo = header("x-avatar").is_some_and(|v| v == "1");
+    let voice = header("x-voice").is_some_and(|v| v == "1");
     let data = state.paths.clone();
     let bytes = bytes.clone();
     let label = name.clone();
@@ -284,7 +311,7 @@ pub async fn upload_file(state: State<'_, AppState>, request: Request<'_>) -> Cm
             failed: Vec::new(),
         });
     }
-    add_prepared(&state, person_id, vec![(label, prepared)])
+    add_prepared(&state, person_id, vec![(label, prepared)], voice)
 }
 
 /// Decodes `encodeURIComponent` output.

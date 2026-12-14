@@ -33,6 +33,7 @@ pub enum IconName {
     Tag,
     Info,
     Audio,
+    Video,
 }
 
 impl IconName {
@@ -105,6 +106,7 @@ impl IconName {
             IconName::Audio => {
                 r#"<path d="M4 10v4"/><path d="M8 7v10"/><path d="M12 4v16"/><path d="M16 8v8"/><path d="M20 11v2"/>"#
             }
+            IconName::Video => r#"<rect x="3" y="6" width="13" height="12" rx="1"/><path d="m16 10 5-3v10l-5-3"/>"#,
         }
     }
 }

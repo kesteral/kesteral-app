@@ -1,17 +1,19 @@
 //! User search: pick a person, then look their usernames up on many websites.
-//! Kesteral only goes online after the user agrees in a dialog, every time.
+//! Kesteral only goes online after the user agrees in a dialog. The answer is
+//! saved, so the dialog shows the first time only.
 
 use std::collections::BTreeMap;
 
 use kesteral_core::fields;
 use kesteral_core::models::{Confidence, DataPoint, PersonSummary, PointInput, PointKind};
-use kesteral_core::usersearch::{self, Hit, Outcome, MAX_USERNAMES};
+use kesteral_core::usersearch::{self, Hit, Outcome};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::hooks::use_query_map;
 
 use crate::api;
 use crate::icons::{Icon, IconName};
+use crate::prefs::use_prefs;
 use crate::ui::{today, use_toasts, Empty, ErrorNote, Loading, Modal, PickItem, Picker, Toasts};
 
 fn today_iso() -> String {
@@ -38,6 +40,7 @@ fn open(url: String, toasts: Toasts) {
 #[component]
 pub fn UserSearch() -> impl IntoView {
     let toasts = use_toasts();
+    let prefs = use_prefs();
     let query = use_query_map();
 
     let people = RwSignal::new(None::<Result<Vec<PersonSummary>, String>>);
@@ -107,7 +110,7 @@ pub fn UserSearch() -> impl IntoView {
 
     let start = move || {
         asking.set(false);
-        let names: Vec<String> = usernames.get_untracked().into_iter().take(MAX_USERNAMES).collect();
+        let names: Vec<String> = usernames.get_untracked();
         let id = (js_sys::Date::now() as u64 % u64::from(u32::MAX)) as u32 | 1;
         run.set(id);
         hits.set(Vec::new());
@@ -134,6 +137,17 @@ pub fn UserSearch() -> impl IntoView {
 
     let total = move || searched.with(Vec::len) * usersearch::automatic().count();
     let can_search = move || !running.get() && !usernames.with(Vec::is_empty);
+    let search = move || {
+        if prefs.online_agreed() {
+            start()
+        } else {
+            asking.set(true)
+        }
+    };
+    let agree = move || {
+        prefs.agree_to_go_online();
+        start();
+    };
 
     view! {
         <div class="page-head">
@@ -175,12 +189,10 @@ pub fn UserSearch() -> impl IntoView {
                                     {move || usernames
                                         .get()
                                         .into_iter()
-                                        .enumerate()
-                                        .map(|(i, u)| {
-                                            let over = i >= MAX_USERNAMES;
+                                        .map(|u| {
                                             let remove = u.clone();
                                             view! {
-                                                <span class="tag chip" class:faded=over>
+                                                <span class="tag chip">
                                                     <span class="mono">{u.clone()}</span>
                                                     <button
                                                         class="chip-x"
@@ -210,9 +222,6 @@ pub fn UserSearch() -> impl IntoView {
                                 <Show when=move || usernames.with(Vec::is_empty)>
                                     <p class="muted small">"No usernames on this profile yet. Type one above and press Enter."</p>
                                 </Show>
-                                <Show when=move || usernames.with(|u| u.len() > MAX_USERNAMES)>
-                                    <p class="muted small">{format!("Only the first {MAX_USERNAMES} are searched at a time.")}</p>
-                                </Show>
                             </div>
                             <div class="search-actions">
                                 {move || if running.get() {
@@ -225,7 +234,7 @@ pub fn UserSearch() -> impl IntoView {
                                         .into_any()
                                 } else {
                                     view! {
-                                        <button class="btn primary" disabled=move || !can_search() on:click=move |_| asking.set(true)>
+                                        <button class="btn primary" disabled=move || !can_search() on:click=move |_| search()>
                                             <Icon name=IconName::Globe small=true />
                                             "Search online"
                                         </button>
@@ -263,11 +272,11 @@ pub fn UserSearch() -> impl IntoView {
                 <div class="modal-body">
                     <p class="modal-text">
                         {move || {
-                            let names = usernames.get().into_iter().take(MAX_USERNAMES).collect::<Vec<_>>().join(", ");
+                            let names = usernames.get().join(", ");
                             format!(
                                 "Kesteral will visit {} websites and ask whether {names} has an account there. \
                                  The sites see the username and your internet address, like any visit. \
-                                 Nothing else from Kesteral is sent.",
+                                 Nothing else from Kesteral is sent. You'll only be asked this once.",
                                 usersearch::automatic().count()
                             )
                         }}
@@ -275,7 +284,7 @@ pub fn UserSearch() -> impl IntoView {
                 </div>
                 <footer class="modal-foot">
                     <button class="btn" on:click=move |_| asking.set(false)>"Cancel"</button>
-                    <button class="btn primary" autofocus on:click=move |_| start()>"Go online"</button>
+                    <button class="btn primary" autofocus on:click=move |_| agree()>"Go online"</button>
                 </footer>
             </Modal>
         </Show>

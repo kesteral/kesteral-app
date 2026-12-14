@@ -4,7 +4,7 @@ mod details;
 mod files;
 mod notes;
 
-use kesteral_core::models::{DataPoint, FileItem, FileKind, Note, Person, PointKind};
+use kesteral_core::models::{DataPoint, FileItem, Note, Person, PointKind};
 use wasm_bindgen::JsCast;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -12,6 +12,7 @@ use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use leptos_router::NavigateOptions;
 
 use crate::api::{self, DragDrop};
+use files::Shelf;
 use crate::icons::{Icon, IconName};
 use crate::ui::{use_crumb, use_toasts, ConfirmDialog, Empty, ErrorNote, Loading, PersonAvatar};
 
@@ -70,10 +71,11 @@ pub enum Tab {
     Pictures,
     Notes,
     Files,
+    Voice,
 }
 
 impl Tab {
-    const ALL: [Tab; 5] = [Tab::Details, Tab::Accounts, Tab::Pictures, Tab::Notes, Tab::Files];
+    const ALL: [Tab; 6] = [Tab::Details, Tab::Accounts, Tab::Pictures, Tab::Notes, Tab::Files, Tab::Voice];
 
     fn key(self) -> &'static str {
         match self {
@@ -82,6 +84,7 @@ impl Tab {
             Tab::Pictures => "pictures",
             Tab::Notes => "notes",
             Tab::Files => "files",
+            Tab::Voice => "voice",
         }
     }
 
@@ -92,6 +95,7 @@ impl Tab {
             Tab::Pictures => "Pictures",
             Tab::Notes => "Notes",
             Tab::Files => "Files",
+            Tab::Voice => "Voice messages",
         }
     }
 
@@ -166,9 +170,13 @@ fn ProfileView(id: i64) -> impl IntoView {
                 if paths.is_empty() {
                     return;
                 }
-                set_tab(if paths.iter().all(|p| looks_like_photo(p)) { Tab::Pictures } else { Tab::Files });
+                // Dropped on Voice messages, they stay there.
+                let voice = tab.get_untracked() == Tab::Voice;
+                if !voice {
+                    set_tab(if paths.iter().all(|p| looks_like_photo(p)) { Tab::Pictures } else { Tab::Files });
+                }
                 spawn_local(async move {
-                    let result = api::add_files_from_paths(id, &paths).await;
+                    let result = api::add_files_from_paths(id, &paths, voice).await;
                     files::report(toasts, result);
                     profile.reload_files();
                     profile.reload_person();
@@ -184,8 +192,9 @@ fn ProfileView(id: i64) -> impl IntoView {
             Tab::Details => profile.points.with(|p| p.iter().filter(|d| d.kind != PointKind::Account).count()),
             Tab::Accounts => profile.points.with(|p| p.iter().filter(|d| d.kind == PointKind::Account).count()),
             Tab::Notes => profile.notes.with(Vec::len),
-            Tab::Pictures => profile.files.with(|f| f.iter().filter(|x| x.kind() == FileKind::Image).count()),
-            Tab::Files => profile.files.with(|f| f.iter().filter(|x| x.kind() != FileKind::Image).count()),
+            Tab::Pictures => profile.files.with(|f| f.iter().filter(|x| Shelf::Pictures.holds(x)).count()),
+            Tab::Files => profile.files.with(|f| f.iter().filter(|x| Shelf::Files.holds(x)).count()),
+            Tab::Voice => profile.files.with(|f| f.iter().filter(|x| Shelf::Voice.holds(x)).count()),
         }
     };
 
@@ -220,8 +229,9 @@ fn ProfileView(id: i64) -> impl IntoView {
                     Tab::Details => view! { <details::DetailsTab /> }.into_any(),
                     Tab::Accounts => view! { <details::AccountsTab /> }.into_any(),
                     Tab::Notes => view! { <notes::NotesTab /> }.into_any(),
-                    Tab::Pictures => view! { <files::FilesTab photos=true /> }.into_any(),
-                    Tab::Files => view! { <files::FilesTab photos=false /> }.into_any(),
+                    Tab::Pictures => view! { <files::FilesTab shelf=Shelf::Pictures /> }.into_any(),
+                    Tab::Files => view! { <files::FilesTab shelf=Shelf::Files /> }.into_any(),
+                    Tab::Voice => view! { <files::FilesTab shelf=Shelf::Voice /> }.into_any(),
                 }}
             </div>
         </Show>

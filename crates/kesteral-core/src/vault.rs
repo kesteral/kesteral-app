@@ -55,7 +55,7 @@ fn sniff_audio(head: &[u8]) -> Option<&'static str> {
         (b"OggS", "audio/ogg"),
         (b"#!AMR", "audio/amr"),
         (b"MThd", "audio/midi"),
-        (b"\x1a\x45\xdf\xa3", "audio/webm"),
+        (b"\x1a\x45\xdf\xa3", "video/webm"),
         (b"\x30\x26\xb2\x75\x8e\x66\xcf\x11", "audio/x-ms-wma"),
     ];
     if let Some((_, mime)) = SIGS.iter().find(|(sig, _)| head.starts_with(sig)) {
@@ -64,8 +64,12 @@ fn sniff_audio(head: &[u8]) -> Option<&'static str> {
     if head.len() >= 12 {
         match (&head[..4], &head[8..12]) {
             (b"RIFF", b"WAVE") => return Some("audio/wav"),
+            (b"RIFF", b"AVI ") => return Some("video/x-msvideo"),
             (b"FORM", b"AIFF" | b"AIFC") => return Some("audio/aiff"),
             (_, b"M4A " | b"M4B " | b"M4P ") if &head[4..8] == b"ftyp" => return Some("audio/mp4"),
+            (_, b"qt  ") if &head[4..8] == b"ftyp" => return Some("video/quicktime"),
+            (_, b"3gp4" | b"3gp5" | b"3gp6" | b"3g2a") if &head[4..8] == b"ftyp" => return Some("video/3gpp"),
+            (_, _) if &head[4..8] == b"ftyp" => return Some("video/mp4"),
             _ => {}
         }
     }
@@ -77,8 +81,20 @@ fn sniff_audio(head: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Audio type from a file name, for recordings whose first bytes say nothing.
-pub fn audio_mime_from_name(name: &str) -> Option<&'static str> {
+/// The type to store for a file: from its first bytes, with the name settling
+/// what the bytes can't (a recording with an odd start, audio-only WebM).
+pub fn file_mime(head: &[u8], name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match sniff_mime(head) {
+        "application/octet-stream" => media_mime_from_name(name).unwrap_or("application/octet-stream"),
+        "video/webm" if matches!(ext.as_str(), "weba" | "mka") => "audio/webm",
+        "video/mp4" if matches!(ext.as_str(), "m4a" | "aac") => "audio/mp4",
+        sniffed => sniffed,
+    }
+}
+
+/// Audio or video type from a file name, for files whose first bytes say nothing.
+pub fn media_mime_from_name(name: &str) -> Option<&'static str> {
     let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
     Some(match ext.as_str() {
         "mp3" | "mpga" => "audio/mpeg",
@@ -92,6 +108,13 @@ pub fn audio_mime_from_name(name: &str) -> Option<&'static str> {
         "aif" | "aiff" | "aifc" => "audio/aiff",
         "amr" => "audio/amr",
         "mid" | "midi" => "audio/midi",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" | "qt" => "video/quicktime",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "wmv" => "video/x-ms-wmv",
+        "3gp" => "video/3gpp",
         _ => return None,
     })
 }
@@ -128,8 +151,19 @@ mod tests {
         assert_eq!(sniff_mime(b"\x00\x00\x00\x20ftypM4A \x00\x00"), "audio/mp4");
         assert_eq!(sniff_mime(b"FORM\x00\x00\x00\x00AIFF"), "audio/aiff");
         assert_eq!(sniff_mime(b"\xff\xd8\xff\xe0"), "image/jpeg", "JPEG is not MPEG audio");
-        assert_eq!(audio_mime_from_name("Voice Memo.M4A"), Some("audio/mp4"));
-        assert_eq!(audio_mime_from_name("notes.txt"), None);
+        assert_eq!(media_mime_from_name("Voice Memo.M4A"), Some("audio/mp4"));
+        assert_eq!(media_mime_from_name("notes.txt"), None);
+    }
+
+    #[test]
+    fn sniffs_video_and_lets_the_name_settle_ties() {
+        assert_eq!(sniff_mime(b"\x00\x00\x00\x14ftypqt  \x00\x00"), "video/quicktime");
+        assert_eq!(sniff_mime(b"\x00\x00\x00\x18ftypisom\x00\x00"), "video/mp4");
+        assert_eq!(sniff_mime(b"RIFF\x00\x00\x00\x00AVI LIST"), "video/x-msvideo");
+        assert_eq!(file_mime(b"\x1a\x45\xdf\xa3\x01", "clip.webm"), "video/webm");
+        assert_eq!(file_mime(b"\x1a\x45\xdf\xa3\x01", "note.weba"), "audio/webm");
+        assert_eq!(file_mime(b"\x00\x01\x02", "IMG_0001.MOV"), "video/quicktime");
+        assert_eq!(file_mime(b"\x00\x01\x02", "notes.bin"), "application/octet-stream");
     }
 
     #[test]

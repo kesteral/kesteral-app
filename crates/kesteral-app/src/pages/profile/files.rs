@@ -1,4 +1,5 @@
-//! Files tab: grid of the person's files, an info panel for the selected one, and the viewer.
+//! Pictures, Files and Voice messages tabs: a grid of the person's files, an
+//! info panel for the selected one, a right-click menu, and the viewer.
 
 use kesteral_core::models::{format_size, AddFilesResult, Confidence, FileInfo, FileItem, FileKind, LinkInput};
 use leptos::prelude::*;
@@ -47,18 +48,78 @@ pub fn report(toasts: Toasts, result: Result<AddFilesResult, String>) {
     }
 }
 
-/// Photos (Pictures tab) or everything else (Files tab).
-#[component]
-pub fn FilesTab(photos: bool) -> impl IntoView {
-    let profile = use_profile();
-    let shown = Memo::new(move |_| {
-        profile.files.with(|f| f.iter().filter(|x| (x.kind() == FileKind::Image) == photos).cloned().collect::<Vec<_>>())
+/// Which tab a file shows in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shelf {
+    Pictures,
+    Files,
+    Voice,
+}
+
+impl Shelf {
+    pub fn holds(self, f: &FileItem) -> bool {
+        match self {
+            Shelf::Voice => f.voice,
+            Shelf::Pictures => !f.voice && f.kind() == FileKind::Image,
+            Shelf::Files => !f.voice && f.kind() != FileKind::Image,
+        }
+    }
+}
+
+/// Videos and recordings that aren't MP3 yet.
+fn can_convert(f: &FileItem) -> bool {
+    match f.kind() {
+        FileKind::Video => true,
+        FileKind::Audio => !f.mime.starts_with("audio/mpeg"),
+        _ => false,
+    }
+}
+
+/// Makes an MP3 from the file's sound and puts it in Voice messages.
+fn convert(profile: super::Profile, toasts: Toasts, converting: RwSignal<Option<i64>>, file_id: i64) {
+    if converting.get_untracked().is_some() {
+        return;
+    }
+    converting.set(Some(file_id));
+    toasts.show("Converting to MP3…");
+    spawn_local(async move {
+        let result = api::convert_to_mp3(profile.id, file_id).await;
+        converting.set(None);
+        match result {
+            Ok(()) => {
+                toasts.show("Converted. It's in Voice messages.");
+                profile.reload_files();
+                profile.reload_person();
+            }
+            Err(e) => toasts.error(e),
+        }
     });
+}
+
+fn move_shelf(profile: super::Profile, toasts: Toasts, file_id: i64, voice: bool) {
+    spawn_local(async move {
+        match api::set_file_voice(profile.id, file_id, voice).await {
+            Ok(()) => {
+                profile.files.update(|l| l.iter_mut().filter(|f| f.id == file_id).for_each(|f| f.voice = voice));
+                toasts.show(if voice { "Moved to Voice messages" } else { "Moved to Files" });
+            }
+            Err(e) => toasts.error(e),
+        }
+    });
+}
+
+#[component]
+pub fn FilesTab(shelf: Shelf) -> impl IntoView {
     let profile = use_profile();
+    let shown = Memo::new(move |_| profile.files.with(|f| f.iter().filter(|x| shelf.holds(x)).cloned().collect::<Vec<_>>()));
     let toasts = use_toasts();
     let selected = RwSignal::new(None::<i64>);
     let viewing = RwSignal::new(None::<usize>);
     let uploading = RwSignal::new(false);
+    let converting = RwSignal::new(None::<i64>);
+    // The right-click menu: which file, and where.
+    let menu = RwSignal::new(None::<(i64, i32, i32)>);
+    let voice = shelf == Shelf::Voice;
 
     let pick = move |e: leptos::ev::Event| {
         let Some(input) = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) else { return };
@@ -73,7 +134,7 @@ pub fn FilesTab(photos: bool) -> impl IntoView {
             let mut total = AddFilesResult::default();
             let mut error = None;
             for f in &files {
-                match api::upload_file(profile.id, f).await {
+                match api::upload_file(profile.id, f, voice).await {
                     Ok(r) => {
                         total.added += r.added;
                         total.already += r.already;
@@ -99,11 +160,30 @@ pub fn FilesTab(photos: bool) -> impl IntoView {
         let idx = shown.with_untracked(|f| f.iter().position(|x| x.id == id));
         viewing.set(idx);
     };
-    let (title, add_label, empty_text, accept) = if photos {
-        ("Pictures", "Add pictures", "Drop photos anywhere on this window, or choose Add pictures.", "image/*")
-    } else {
-        ("Files", "Add files", "Drop documents or audio anywhere on this window, or choose Add files.", "")
+    let (title, add_label, empty_text, accept, empty_icon) = match shelf {
+        Shelf::Pictures => (
+            "Pictures",
+            "Add pictures",
+            "Drop photos anywhere on this window, or choose Add pictures.",
+            "image/*",
+            IconName::Image,
+        ),
+        Shelf::Files => (
+            "Files",
+            "Add files",
+            "Drop documents, videos or audio anywhere on this window, or choose Add files.",
+            "",
+            IconName::Upload,
+        ),
+        Shelf::Voice => (
+            "Voice messages",
+            "Add voice messages",
+            "Drop recordings here, or choose Add voice messages. To get one from a video, right-click it in Files and choose Convert to MP3.",
+            "audio/*,video/*",
+            IconName::Audio,
+        ),
     };
+    let photos = shelf == Shelf::Pictures;
 
     view! {
         <div class="files-layout" class:with-info=move || selected.get().is_some()>
@@ -121,7 +201,7 @@ pub fn FilesTab(photos: bool) -> impl IntoView {
                     if files.is_empty() {
                         return view! {
                             <div class="dropzone">
-                                <Icon name=if photos { IconName::Image } else { IconName::Upload } />
+                                <Icon name=empty_icon />
                                 <p>{empty_text}</p>
                             </div>
                         }.into_any();
@@ -140,6 +220,23 @@ pub fn FilesTab(photos: bool) -> impl IntoView {
                                         on:click=move |_| selected.set(Some(id))
                                         on:dblclick=move |_| open(id)
                                         on:keydown=move |e| if e.key() == "Enter" { e.prevent_default(); open(id) }
+                                        on:contextmenu=move |e| {
+                                            e.prevent_default();
+                                            selected.set(Some(id));
+                                            // The keyboard's menu key fires this at 0,0: open by the tile instead.
+                                            let (x, y) = if e.client_x() == 0 && e.client_y() == 0 {
+                                                e.target()
+                                                    .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                                                    .map(|el| {
+                                                        let r = el.get_bounding_client_rect();
+                                                        (r.left() as i32 + 12, r.bottom() as i32 - 12)
+                                                    })
+                                                    .unwrap_or((0, 0))
+                                            } else {
+                                                (e.client_x(), e.client_y())
+                                            };
+                                            menu.set(Some((id, x, y)));
+                                        }
                                         title=tip
                                     >
                                         <span class="tile-thumb"><FileThumb file=f /></span>
@@ -153,17 +250,129 @@ pub fn FilesTab(photos: bool) -> impl IntoView {
                 }}
             </section>
             {move || selected.get().map(|id| view! {
-                <InfoPanel file_id=id on_open=move || open(id) on_close=move || selected.set(None) />
+                <InfoPanel file_id=id converting=converting on_open=move || open(id) on_close=move || selected.set(None) />
             })}
         </div>
+        {move || menu.get().and_then(|(id, x, y)| {
+            let f = shown.with_untracked(|l| l.iter().find(|f| f.id == id).cloned())?;
+            Some(view! {
+                <FileMenu
+                    file=f
+                    x=x
+                    y=y
+                    converting=converting
+                    on_open=move || open(id)
+                    on_close=move || menu.set(None)
+                />
+            })
+        })}
         {move || viewing.get().map(|start| view! {
             <Viewer items=shown.get_untracked() start=start on_close=move || viewing.set(None) />
         })}
     }
 }
 
+/// What right-clicking a file offers. Escape or a click elsewhere closes it.
 #[component]
-fn InfoPanel(file_id: i64, #[prop(into)] on_open: Callback<()>, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
+fn FileMenu(
+    file: FileItem,
+    x: i32,
+    y: i32,
+    converting: RwSignal<Option<i64>>,
+    #[prop(into)] on_open: Callback<()>,
+    #[prop(into)] on_close: Callback<()>,
+) -> impl IntoView {
+    let profile = use_profile();
+    let toasts = use_toasts();
+    let id = file.id;
+    let first = NodeRef::<leptos::html::Button>::new();
+    Effect::new(move |_| {
+        if let Some(b) = first.get() {
+            let _ = b.focus();
+        }
+    });
+    // Keep the menu inside the window.
+    let (w, h) = (window().inner_width(), window().inner_height());
+    let max_x = w.ok().and_then(|v| v.as_f64()).map_or(x, |w| w as i32 - 230);
+    let max_y = h.ok().and_then(|v| v.as_f64()).map_or(y, |h| h as i32 - 150);
+    let (left, top) = (x.min(max_x).max(4), y.min(max_y).max(4));
+
+    let step = |e: &leptos::ev::KeyboardEvent| {
+        let next = match e.key().as_str() {
+            "ArrowDown" => true,
+            "ArrowUp" => false,
+            _ => return,
+        };
+        e.prevent_default();
+        let Some(el) = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else { return };
+        let target = if next { el.next_element_sibling() } else { el.previous_element_sibling() };
+        if let Some(t) = target.and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) {
+            let _ = t.focus();
+        }
+    };
+    let run = move |action: Box<dyn FnOnce()>| {
+        on_close.run(());
+        action();
+    };
+    let convertible = can_convert(&file);
+    let voice = file.voice;
+    let audio = file.kind() == FileKind::Audio;
+    view! {
+        <div
+            class="menu-backdrop"
+            on:click=move |_| on_close.run(())
+            on:contextmenu=move |e| {
+                e.prevent_default();
+                on_close.run(())
+            }
+        ></div>
+        <div
+            class="context-menu"
+            role="menu"
+            aria-label=file.original_name.clone()
+            style:left=format!("{left}px")
+            style:top=format!("{top}px")
+            on:keydown=move |e| {
+                if e.key() == "Escape" || e.key() == "Tab" {
+                    e.prevent_default();
+                    on_close.run(());
+                } else {
+                    step(&e);
+                }
+            }
+        >
+            <button class="menu-item" role="menuitem" node_ref=first on:click=move |_| run(Box::new(move || on_open.run(())))>
+                <Icon name=IconName::External small=true />
+                "Open"
+            </button>
+            {convertible.then(|| view! {
+                <button
+                    class="menu-item"
+                    role="menuitem"
+                    disabled=move || converting.get().is_some()
+                    on:click=move |_| run(Box::new(move || convert(profile, toasts, converting, id)))
+                >
+                    <Icon name=IconName::Audio small=true />
+                    "Convert to MP3"
+                </button>
+            })}
+            {(voice || audio).then(|| view! {
+                <button class="menu-item" role="menuitem" on:click=move |_| run(Box::new(move || move_shelf(profile, toasts, id, !voice)))>
+                    <Icon name=if voice { IconName::File } else { IconName::Audio } small=true />
+                    {if voice { "Move to Files" } else { "Move to Voice messages" }}
+                </button>
+            })}
+        </div>
+    }
+}
+
+#[component]
+fn InfoPanel(
+    file_id: i64,
+    converting: RwSignal<Option<i64>>,
+    #[prop(into)] on_open: Callback<()>,
+    #[prop(into)] on_close: Callback<()>,
+) -> impl IntoView {
     let profile = use_profile();
     let toasts = use_toasts();
     let info = RwSignal::new(None::<FileInfo>);
@@ -276,6 +485,15 @@ fn InfoPanel(file_id: i64, #[prop(into)] on_open: Callback<()>, #[prop(into)] on
                             {(kind == FileKind::Image).then(|| view! {
                                 <button class="btn small" on:click=toggle_avatar>
                                     {move || if is_avatar() { "Remove profile photo" } else { "Use as profile photo" }}
+                                </button>
+                            })}
+                            {can_convert(&f).then(|| view! {
+                                <button
+                                    class="btn small"
+                                    disabled=move || converting.get().is_some()
+                                    on:click=move |_| convert(profile, toasts, converting, file_id)
+                                >
+                                    {move || if converting.get() == Some(file_id) { "Converting…" } else { "Convert to MP3" }}
                                 </button>
                             })}
                         </div>

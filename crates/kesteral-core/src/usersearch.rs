@@ -3,7 +3,7 @@
 //! only after the user agrees to go online.
 //!
 //! Every automatic check below was tested against an account that exists and
-//! one that doesn't. Sites that answer both the same way (Instagram, TikTok,
+//! one that doesn't. Sites that answer both the same way (Instagram,
 //! Facebook and others) are listed as "check yourself" links instead, so a
 //! result is never guessed.
 
@@ -71,6 +71,9 @@ pub const LOOKUPS: &[Lookup] = &[
     simple("X (Twitter)", "https://x.com/{}"),
     simple("YouTube", "https://www.youtube.com/@{}"),
     simple("Snapchat", "https://www.snapchat.com/add/{}"),
+    // Every TikTok page loads with 200; a real account's carries its user data with status 0,
+    // a missing one status 10221.
+    auto("TikTok", "https://www.tiktok.com/@{}", "https://www.tiktok.com/@{}", FoundText("\"statusCode\":0"), true),
     auto("Telegram", "https://t.me/{}", "https://t.me/{}", FoundText("tgme_page_title"), true),
     auto("Twitch", "https://www.twitch.tv/{}", "https://www.twitch.tv/{}", MissingText("<title>Twitch</title>"), true),
     simple("Tumblr", "https://{}.tumblr.com"),
@@ -170,7 +173,6 @@ pub const LOOKUPS: &[Lookup] = &[
     simple("Untappd", "https://untappd.com/user/{}"),
     // Can't be checked automatically: these answer the same way whether or not the account exists.
     manual("Instagram", "https://www.instagram.com/{}/"),
-    manual("TikTok", "https://www.tiktok.com/@{}"),
     manual("Facebook", "https://www.facebook.com/{}"),
     manual("Threads", "https://www.threads.net/@{}"),
     manual("Pinterest", "https://www.pinterest.com/{}/"),
@@ -250,9 +252,6 @@ pub fn fill(template: &str, username: &str) -> String {
         .collect();
     template.replace("{}", &encoded)
 }
-
-/// The most usernames one search takes, to keep it quick and polite.
-pub const MAX_USERNAMES: usize = 5;
 
 /// Trims a username and drops a leading `@`. `None` when it can't be a
 /// username: empty, too long, or containing spaces or other symbols.

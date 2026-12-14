@@ -47,6 +47,8 @@ fn main() {
             commands::update_file_link,
             commands::set_avatar,
             commands::remove_file,
+            commands::set_file_voice,
+            commands::convert_to_mp3,
             commands::read_text_file,
             commands::add_files_from_paths,
             commands::upload_file,

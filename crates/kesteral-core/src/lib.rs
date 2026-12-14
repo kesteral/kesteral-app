@@ -9,6 +9,8 @@ pub mod time;
 pub mod usersearch;
 
 #[cfg(feature = "db")]
+pub mod convert;
+#[cfg(feature = "db")]
 pub mod dashboard;
 #[cfg(feature = "db")]
 pub mod db;

@@ -18,6 +18,14 @@ impl Prefs {
         self.0.with(|s| s.sidebar_collapsed)
     }
 
+    pub fn online_agreed(self) -> bool {
+        self.0.with(|s| s.online_agreed)
+    }
+
+    pub fn agree_to_go_online(self) {
+        self.update(|s| s.online_agreed = true);
+    }
+
     pub fn toggle_theme(self) {
         self.update(|s| {
             s.theme = match s.theme {

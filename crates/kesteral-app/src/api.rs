@@ -258,27 +258,51 @@ pub async fn read_text_file(sha: &str) -> Result<TextPreview, String> {
     call("read_text_file", &Args { sha }).await
 }
 
-pub async fn add_files_from_paths(person_id: i64, paths: &[String]) -> Result<AddFilesResult, String> {
+/// `voice` puts the files in Voice messages instead of Files.
+pub async fn add_files_from_paths(person_id: i64, paths: &[String], voice: bool) -> Result<AddFilesResult, String> {
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct Args<'a> {
         person_id: i64,
         paths: &'a [String],
+        voice: bool,
     }
-    call("add_files_from_paths", &Args { person_id, paths }).await
+    call("add_files_from_paths", &Args { person_id, paths, voice }).await
 }
 
 /// Sends a picked file's bytes as the raw request body, so nothing is converted to JSON.
-pub async fn upload_file(person_id: i64, file: &web_sys::File) -> Result<AddFilesResult, String> {
-    upload(person_id, file, false).await
+pub async fn upload_file(person_id: i64, file: &web_sys::File, voice: bool) -> Result<AddFilesResult, String> {
+    upload(person_id, file, false, voice).await
+}
+
+/// Makes an MP3 from a video's or recording's sound; it lands in Voice messages.
+pub async fn convert_to_mp3(person_id: i64, file_id: i64) -> Result<(), String> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Args {
+        person_id: i64,
+        file_id: i64,
+    }
+    call("convert_to_mp3", &Args { person_id, file_id }).await
+}
+
+pub async fn set_file_voice(person_id: i64, file_id: i64, voice: bool) -> Result<(), String> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Args {
+        person_id: i64,
+        file_id: i64,
+        voice: bool,
+    }
+    call("set_file_voice", &Args { person_id, file_id, voice }).await
 }
 
 /// Adds a photo to the person and makes it their profile photo.
 pub async fn upload_avatar(person_id: i64, file: &web_sys::File) -> Result<AddFilesResult, String> {
-    upload(person_id, file, true).await
+    upload(person_id, file, true, false).await
 }
 
-async fn upload(person_id: i64, file: &web_sys::File, as_photo: bool) -> Result<AddFilesResult, String> {
+async fn upload(person_id: i64, file: &web_sys::File, as_photo: bool, voice: bool) -> Result<AddFilesResult, String> {
     if !in_app_window() {
         return Err(NOT_IN_APP.into());
     }
@@ -290,6 +314,9 @@ async fn upload(person_id: i64, file: &web_sys::File, as_photo: bool) -> Result<
     set("x-file-name", &String::from(js_sys::encode_uri_component(&file.name()))).map_err(js_error)?;
     if as_photo {
         set("x-avatar", "1").map_err(js_error)?;
+    }
+    if voice {
+        set("x-voice", "1").map_err(js_error)?;
     }
     let options = js_sys::Object::new();
     js_sys::Reflect::set(&options, &"headers".into(), &headers).map_err(js_error)?;

@@ -70,7 +70,11 @@ fn sniff(path: &std::path::Path, bytes: &[u8]) -> &'static str {
     if path.extension().is_some_and(|e| e == "webp") {
         return "image/webp";
     }
-    vault::sniff_mime(&bytes[..bytes.len().min(512)])
+    match vault::sniff_mime(&bytes[..bytes.len().min(512)]) {
+        // The window's video player reads MOV files as MP4 but refuses the QuickTime type.
+        "video/quicktime" => "video/mp4",
+        mime => mime,
+    }
 }
 
 fn status(code: StatusCode) -> Response<Body> {

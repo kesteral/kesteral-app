@@ -35,12 +35,22 @@ mod tests {
     }
 
     #[test]
+    fn older_settings_files_still_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        std::fs::write(&path, br#"{"theme":"light","sidebar_collapsed":true}"#).unwrap();
+        let s = load(&path);
+        assert_eq!((s.theme, s.sidebar_collapsed, s.online_agreed), (Theme::Light, true, false));
+    }
+
+    #[test]
     fn save_then_load_roundtrips() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("settings.json");
         let s = Settings {
             theme: Theme::Light,
             sidebar_collapsed: true,
+            online_agreed: true,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);

@@ -26,6 +26,8 @@ impl Theme {
 pub struct Settings {
     pub theme: Theme,
     pub sidebar_collapsed: bool,
+    /// The user agreed once that User search may go online; the dialog isn't shown again.
+    pub online_agreed: bool,
 }
 
 impl Default for Settings {
@@ -33,6 +35,7 @@ impl Default for Settings {
         Self {
             theme: Theme::Dark,
             sidebar_collapsed: false,
+            online_agreed: false,
         }
     }
 }
@@ -327,6 +330,7 @@ pub enum FileKind {
     Pdf,
     Text,
     Audio,
+    Video,
     Other,
 }
 
@@ -338,6 +342,7 @@ impl FileKind {
             "application/pdf" => FileKind::Pdf,
             _ if base.starts_with("text/") || base == "application/json" => FileKind::Text,
             _ if base.starts_with("audio/") => FileKind::Audio,
+            _ if base.starts_with("video/") => FileKind::Video,
             _ => FileKind::Other,
         }
     }
@@ -348,6 +353,7 @@ impl FileKind {
             FileKind::Pdf => "PDF",
             FileKind::Text => "Text",
             FileKind::Audio => "Audio",
+            FileKind::Video => "Video",
             FileKind::Other => "File",
         }
     }
@@ -369,6 +375,9 @@ pub struct FileItem {
     pub found_on: Option<String>,
     pub confidence: Confidence,
     pub added_at: i64,
+    /// Shown in the Voice messages tab instead of Files.
+    #[serde(default)]
+    pub voice: bool,
 }
 
 impl FileItem {
@@ -464,6 +473,7 @@ mod tests {
         assert_eq!(FileKind::from_mime("text/plain; charset=utf-8"), FileKind::Text);
         assert_eq!(FileKind::from_mime("application/octet-stream"), FileKind::Other);
         assert_eq!(FileKind::from_mime("audio/mpeg"), FileKind::Audio);
+        assert_eq!(FileKind::from_mime("video/quicktime"), FileKind::Video);
     }
 
     #[test]
