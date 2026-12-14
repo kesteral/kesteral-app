@@ -3,7 +3,7 @@
 A private desktop notebook for research about people. Each person gets a profile with details,
 accounts, pictures, notes and files, and every detail records where you found it, when, and how sure you are.
 
-Everything stays on your computer: no account, no cloud, no telemetry. The setup program checks GitHub for a newer version, and that's the only time Kesteral goes online.
+Everything stays on your computer: no account, no cloud, no telemetry. Kesteral goes online in only two cases: the setup program checks GitHub for a newer version, and User search visits websites after you agree to it.
 
 ## Install
 
@@ -13,7 +13,6 @@ Everything stays on your computer: no account, no cloud, no telemetry. The setup
 Updating never touches your data. Before a new version changes how the data is stored, Kesteral saves a copy of it in `backups`.
 To update, run any setup file. It checks the Releases page and, if there's a newer version, downloads that one
 and installs it instead. Offline, it installs the version it carries. Your data is kept.
-This check is the only time anything from Kesteral goes online; the app itself never does.
 To remove Kesteral, use **Settings › Apps › Installed apps › Kesteral › Uninstall**. You'll be asked whether to delete your data too.
 
 Kesteral needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows already includes.
@@ -32,6 +31,9 @@ Kesteral needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which 
 - **Pictures and files**: drag and drop onto the window. Each file is stored once, however many people it's on.
   Photos get thumbnails and their camera details (date taken, GPS, camera). Includes a photo viewer, a PDF viewer, a text viewer and an audio player
   (MP3, WAV, OGG, Opus, FLAC, AAC, M4A and WebM; other audio files open in another app).
+- **User search**: pick a person and look their usernames up on about 50 websites (GitHub, X, YouTube, Roblox, Steam,
+  Twitch, Telegram and more). It asks before going online every time, and only the username is sent. Accounts it finds can
+  be added to the profile as Not sure. Sites that don't allow automatic checks, like Instagram and TikTok, get one-click links.
 - **Notes** in Markdown with a live preview.
 - **Search**: forgiving search for detail types, sites and details ("mail" finds Email, "insta" finds Instagram).
 - Dark and light themes.

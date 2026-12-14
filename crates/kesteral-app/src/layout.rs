@@ -83,7 +83,6 @@ fn Sidebar() -> impl IntoView {
 
     let groups = GROUPS
         .iter()
-        .filter(|group| group.pages.iter().any(|p| p.is_built()))
         .map(|group| {
             let label = group.label;
             let is_closed = move || closed.with(|c| c.contains(label));
@@ -97,7 +96,6 @@ fn Sidebar() -> impl IntoView {
             let items = group
                 .pages
                 .iter()
-                .filter(|p| p.is_built())
                 .map(|&page| {
                     view! {
                         <a

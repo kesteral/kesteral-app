@@ -322,6 +322,20 @@ pub fn open_link(app: AppHandle, url: String) -> CmdResult<()> {
     app.opener().open_url(url, None::<&str>).map_err(err)
 }
 
+/// User search: checks usernames on many websites. Results arrive as
+/// `user-search` events; this returns how many checks were made.
+#[tauri::command]
+pub async fn user_search(app: AppHandle, run: u32, usernames: Vec<String>) -> CmdResult<usize> {
+    tauri::async_runtime::spawn_blocking(move || crate::usersearch::run(&app, run, &usernames))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+pub fn stop_user_search() {
+    crate::usersearch::stop();
+}
+
 /// Opens a stored file in its default app, from a temporary copy that has its original name.
 #[tauri::command]
 pub async fn open_file_externally(app: AppHandle, state: State<'_, AppState>, file_id: i64) -> CmdResult<()> {

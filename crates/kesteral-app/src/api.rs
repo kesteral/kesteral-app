@@ -7,6 +7,7 @@ use kesteral_core::models::{
     AddFilesResult, Dashboard, DataPoint, DoubleCheckItem, FileInfo, FileItem, FileRow, LinkInput, Note, Person, PersonInput,
     PersonSummary, PointInput, Settings,
 };
+use kesteral_core::usersearch::Hit;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -364,19 +365,27 @@ struct Listeners {
 
 /// Listens for files dragged onto the window. Call the returned function to stop.
 pub fn on_drag_drop(handler: impl Fn(DragDrop) + 'static) -> impl FnOnce() {
+    listen(&["tauri://drag-enter", "tauri://drag-leave", "tauri://drag-drop"], move |event, payload| {
+        match event {
+            "tauri://drag-enter" => handler(DragDrop::Enter),
+            "tauri://drag-leave" => handler(DragDrop::Leave),
+            _ => handler(DragDrop::Drop(
+                serde_wasm_bindgen::from_value::<DropPayload>(payload).map(|p| p.paths).unwrap_or_default(),
+            )),
+        }
+    })
+}
+
+/// Listens for Tauri events by name. The handler gets the event name and its payload.
+/// Call the returned function to stop.
+fn listen(events: &[&'static str], handler: impl Fn(&'static str, JsValue) + 'static) -> impl FnOnce() {
     let shared = Rc::new(RefCell::new(Listeners::default()));
     if in_app_window() {
         let handler = Rc::new(handler);
-        for event in ["tauri://drag-enter", "tauri://drag-leave", "tauri://drag-drop"] {
+        for &event in events {
             let h = handler.clone();
             let closure = Closure::<dyn FnMut(JsValue)>::new(move |e: JsValue| {
-                let payload = js_sys::Reflect::get(&e, &"payload".into()).unwrap_or(JsValue::NULL);
-                let paths = || serde_wasm_bindgen::from_value::<DropPayload>(payload.clone()).map(|p| p.paths);
-                match event {
-                    "tauri://drag-enter" => h(DragDrop::Enter),
-                    "tauri://drag-leave" => h(DragDrop::Leave),
-                    _ => h(DragDrop::Drop(paths().unwrap_or_default())),
-                }
+                h(event, js_sys::Reflect::get(&e, &"payload".into()).unwrap_or(JsValue::NULL));
             });
             let shared = shared.clone();
             wasm_bindgen_futures::spawn_local(async move {
@@ -400,4 +409,32 @@ pub fn on_drag_drop(handler: impl Fn(DragDrop) + 'static) -> impl FnOnce() {
             let _ = f.call0(&JsValue::NULL);
         }
     }
+}
+
+// ---------- User search ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UserSearchArgs<'a> {
+    run: u32,
+    usernames: &'a [String],
+}
+
+/// Starts a User search. Results arrive through [`on_user_search`]; this
+/// resolves with how many checks were made once they are all done.
+pub async fn user_search(run: u32, usernames: &[String]) -> Result<usize, String> {
+    call("user_search", &UserSearchArgs { run, usernames }).await
+}
+
+pub async fn stop_user_search() -> Result<(), String> {
+    call("stop_user_search", &NoArgs {}).await
+}
+
+/// Each answer from a User search as it arrives. Call the returned function to stop listening.
+pub fn on_user_search(handler: impl Fn(Hit) + 'static) -> impl FnOnce() {
+    listen(&["user-search"], move |_, payload| {
+        if let Ok(hit) = serde_wasm_bindgen::from_value::<Hit>(payload) {
+            handler(hit)
+        }
+    })
 }

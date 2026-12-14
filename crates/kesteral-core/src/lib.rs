@@ -6,6 +6,7 @@ pub mod markdown;
 pub mod models;
 pub mod sites;
 pub mod time;
+pub mod usersearch;
 
 #[cfg(feature = "db")]
 pub mod dashboard;

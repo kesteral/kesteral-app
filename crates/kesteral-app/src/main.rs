@@ -13,7 +13,7 @@ use leptos_router::path;
 
 use crate::layout::Shell;
 use crate::nav::Page;
-use crate::pages::{Dashboard, DoubleCheck, Files, People, Placeholder, ProfilePage};
+use crate::pages::{Dashboard, DoubleCheck, Files, UserSearch, People, Placeholder, ProfilePage};
 
 fn main() {
     console_error_panic_hook::set_once();
@@ -32,7 +32,7 @@ fn App() -> impl IntoView {
                     <Route path=path!("/") view=Dashboard />
                     <Route path=path!("/people") view=People />
                     <Route path=path!("/people/:id") view=ProfilePage />
-                    <Route path=path!("/projects") view=|| view! { <Placeholder page=Page::Projects /> } />
+                    <Route path=path!("/user-search") view=UserSearch />
                     <Route path=path!("/connections") view=|| view! { <Placeholder page=Page::Connections /> } />
                     <Route path=path!("/files") view=Files />
                     <Route path=path!("/double-check") view=DoubleCheck />

@@ -75,13 +75,6 @@ fn StatCards(stats: Signal<Stats>) -> impl IntoView {
                 caption=Signal::derive(move || format!("{} pinned", s().pinned))
             />
             <StatCard
-                page=Page::Projects
-                label="Projects"
-                value=Signal::derive(move || s().projects)
-                caption=Signal::derive(move || format!("{} open", s().open_projects))
-                bar=Signal::derive(move || Some(percent(s().open_projects, s().projects)))
-            />
-            <StatCard
                 page=Page::Connections
                 label="Connections"
                 value=Signal::derive(move || s().connections)
@@ -122,12 +115,7 @@ fn StatCard(
             </div>
         })}
     };
-    // Cards for pages that aren't built yet show their count but don't link anywhere.
-    if page.is_built() {
-        view! { <a class="stat" href=page.href()>{body}</a> }.into_any()
-    } else {
-        view! { <div class="stat">{body}</div> }.into_any()
-    }
+    view! { <a class="stat" href=page.href()>{body}</a> }
 }
 
 fn activity_icon(item: &ActivityItem) -> IconName {
@@ -150,9 +138,7 @@ fn RecentActivity(items: Signal<Vec<ActivityItem>>, ready: Signal<bool>) -> impl
         <section class="panel">
             <header class="panel-head">
                 <h2 class="panel-title">"Recent activity"</h2>
-                {Page::ChangeLog.is_built().then(|| view! {
-                    <a class="panel-link" href=Page::ChangeLog.href()>"See change log"</a>
-                })}
+                <a class="panel-link" href=Page::ChangeLog.href()>"See change log"</a>
             </header>
             {move || {
                 let list = items.get();

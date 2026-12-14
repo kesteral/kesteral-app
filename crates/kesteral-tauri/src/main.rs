@@ -3,6 +3,7 @@
 mod commands;
 mod protocol;
 mod state;
+mod usersearch;
 
 use kesteral_core::models::{Settings, Theme};
 use kesteral_core::paths::DataPaths;
@@ -51,6 +52,8 @@ fn main() {
             commands::upload_file,
             commands::open_link,
             commands::open_file_externally,
+            commands::user_search,
+            commands::stop_user_search,
             commands::data_folder,
         ])
         .setup(|app| {

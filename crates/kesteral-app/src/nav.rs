@@ -6,7 +6,7 @@ use crate::icons::IconName;
 pub enum Page {
     Dashboard,
     People,
-    Projects,
+    UserSearch,
     Connections,
     Files,
     DoubleCheck,
@@ -19,7 +19,7 @@ impl Page {
         match self {
             Page::Dashboard => "Dashboard",
             Page::People => "People",
-            Page::Projects => "Projects",
+            Page::UserSearch => "User search",
             Page::Connections => "Connections",
             Page::Files => "Files",
             Page::DoubleCheck => "Double-check these",
@@ -32,7 +32,7 @@ impl Page {
         match self {
             Page::Dashboard => "/",
             Page::People => "/people",
-            Page::Projects => "/projects",
+            Page::UserSearch => "/user-search",
             Page::Connections => "/connections",
             Page::Files => "/files",
             Page::DoubleCheck => "/double-check",
@@ -45,19 +45,13 @@ impl Page {
         match self {
             Page::Dashboard => IconName::Dashboard,
             Page::People => IconName::People,
-            Page::Projects => IconName::Folder,
+            Page::UserSearch => IconName::Globe,
             Page::Connections => IconName::Connections,
             Page::Files => IconName::File,
             Page::DoubleCheck => IconName::Alert,
             Page::Doubles => IconName::Copy,
             Page::ChangeLog => IconName::History,
         }
-    }
-
-    /// Pages that work today. The rest stay out of the sidebar and off the
-    /// dashboard until their milestone is built.
-    pub fn is_built(self) -> bool {
-        matches!(self, Page::Dashboard | Page::People | Page::Files | Page::DoubleCheck)
     }
 
     /// The page a URL path belongs to (`/people/42` belongs to People).
@@ -84,7 +78,7 @@ pub const GROUPS: &[NavGroup] = &[
     },
     NavGroup {
         label: "Research",
-        pages: &[Page::People, Page::Projects, Page::Connections, Page::Files],
+        pages: &[Page::People, Page::UserSearch, Page::Connections, Page::Files],
     },
     NavGroup {
         label: "Review",
