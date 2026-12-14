@@ -18,7 +18,16 @@ use crate::ui::{
 
 /// Details grouped the way they are shown. Accounts have their own tab.
 const SECTIONS: &[(&str, &[PointKind])] = &[
-    ("Personal", &[PointKind::FullName, PointKind::Birthday, PointKind::Height, PointKind::Weight, PointKind::IdNumber]),
+    ("Personal", &[
+        PointKind::FullName,
+        PointKind::Gender,
+        PointKind::Birthday,
+        PointKind::Height,
+        PointKind::Weight,
+        PointKind::FavoriteColor,
+        PointKind::Disorder,
+        PointKind::IdNumber,
+    ]),
     ("Location", &[PointKind::Location, PointKind::PastLocation, PointKind::Address]),
     ("Contact", &[PointKind::Phone, PointKind::Email, PointKind::Device]),
     ("Online", &[PointKind::Username, PointKind::Ip, PointKind::Domain, PointKind::Wallet]),
@@ -50,6 +59,9 @@ fn kind_aliases(kind: PointKind) -> &'static [&'static str] {
         PointKind::PastLocation => &["moved", "history", "previous", "lived", "former", "country history"],
         PointKind::Device => &["phone model", "iphone", "android", "samsung", "device", "which phone"],
         PointKind::FullName => &["name", "real name", "legal name", "first name", "last name", "surname", "maiden name"],
+        PointKind::Gender => &["sex", "male", "female", "pronouns", "man", "woman"],
+        PointKind::FavoriteColor => &["colour", "favourite color", "favourite colour", "likes"],
+        PointKind::Disorder => &["condition", "diagnosis", "illness", "health", "mental", "adhd", "autism", "medical"],
         PointKind::Account => &[],
     }
 }
@@ -633,6 +645,9 @@ fn PointForm(
         PointKind::Phone => "+1 555 0100",
         PointKind::Event => "What happened",
         PointKind::FullName => "First, middle and last name",
+        PointKind::Gender => "e.g. Female, Male, Non-binary",
+        PointKind::FavoriteColor => "e.g. Purple",
+        PointKind::Disorder => "e.g. ADHD, asthma",
         PointKind::Device => "iPhone 15 Pro, Galaxy S23…",
         PointKind::Address => "Street, number, postcode",
         PointKind::Ip => "203.0.113.7",

@@ -94,10 +94,13 @@ pub enum PointKind {
     PastLocation,
     Device,
     FullName,
+    Gender,
+    FavoriteColor,
+    Disorder,
 }
 
 impl PointKind {
-    pub const ALL: [PointKind; 19] = [
+    pub const ALL: [PointKind; 22] = [
         PointKind::Email,
         PointKind::Phone,
         PointKind::Username,
@@ -117,6 +120,9 @@ impl PointKind {
         PointKind::PastLocation,
         PointKind::Device,
         PointKind::FullName,
+        PointKind::Gender,
+        PointKind::FavoriteColor,
+        PointKind::Disorder,
     ];
 
     pub fn as_db(self) -> &'static str {
@@ -140,6 +146,9 @@ impl PointKind {
             PointKind::PastLocation => "past_location",
             PointKind::Device => "device",
             PointKind::FullName => "full_name",
+            PointKind::Gender => "gender",
+            PointKind::FavoriteColor => "favorite_color",
+            PointKind::Disorder => "disorder",
         }
     }
 
@@ -168,6 +177,9 @@ impl PointKind {
             PointKind::PastLocation => "Past location",
             PointKind::Device => "Phone model",
             PointKind::FullName => "Full name",
+            PointKind::Gender => "Gender",
+            PointKind::FavoriteColor => "Favorite color",
+            PointKind::Disorder => "Disorder",
         }
     }
 }
