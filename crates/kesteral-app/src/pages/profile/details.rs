@@ -18,7 +18,7 @@ use crate::ui::{
 
 /// Details grouped the way they are shown. Accounts have their own tab.
 const SECTIONS: &[(&str, &[PointKind])] = &[
-    ("Personal", &[PointKind::Birthday, PointKind::Height, PointKind::Weight, PointKind::IdNumber]),
+    ("Personal", &[PointKind::FullName, PointKind::Birthday, PointKind::Height, PointKind::Weight, PointKind::IdNumber]),
     ("Location", &[PointKind::Location, PointKind::PastLocation, PointKind::Address]),
     ("Contact", &[PointKind::Phone, PointKind::Email, PointKind::Device]),
     ("Online", &[PointKind::Username, PointKind::Ip, PointKind::Domain, PointKind::Wallet]),
@@ -49,6 +49,7 @@ fn kind_aliases(kind: PointKind) -> &'static [&'static str] {
         PointKind::Location => &["country", "state", "city", "lives", "coordinates", "gps", "where"],
         PointKind::PastLocation => &["moved", "history", "previous", "lived", "former", "country history"],
         PointKind::Device => &["phone model", "iphone", "android", "samsung", "device", "which phone"],
+        PointKind::FullName => &["name", "real name", "legal name", "first name", "last name", "surname", "maiden name"],
         PointKind::Account => &[],
     }
 }
@@ -631,6 +632,7 @@ fn PointForm(
         PointKind::Email => "name@example.com",
         PointKind::Phone => "+1 555 0100",
         PointKind::Event => "What happened",
+        PointKind::FullName => "First, middle and last name",
         PointKind::Device => "iPhone 15 Pro, Galaxy S23…",
         PointKind::Address => "Street, number, postcode",
         PointKind::Ip => "203.0.113.7",

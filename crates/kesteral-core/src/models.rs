@@ -93,10 +93,11 @@ pub enum PointKind {
     Location,
     PastLocation,
     Device,
+    FullName,
 }
 
 impl PointKind {
-    pub const ALL: [PointKind; 18] = [
+    pub const ALL: [PointKind; 19] = [
         PointKind::Email,
         PointKind::Phone,
         PointKind::Username,
@@ -115,6 +116,7 @@ impl PointKind {
         PointKind::Location,
         PointKind::PastLocation,
         PointKind::Device,
+        PointKind::FullName,
     ];
 
     pub fn as_db(self) -> &'static str {
@@ -137,6 +139,7 @@ impl PointKind {
             PointKind::Location => "location",
             PointKind::PastLocation => "past_location",
             PointKind::Device => "device",
+            PointKind::FullName => "full_name",
         }
     }
 
@@ -164,6 +167,7 @@ impl PointKind {
             PointKind::Location => "Location",
             PointKind::PastLocation => "Past location",
             PointKind::Device => "Phone model",
+            PointKind::FullName => "Full name",
         }
     }
 }
