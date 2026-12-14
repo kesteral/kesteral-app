@@ -114,6 +114,8 @@
   --modal-w: 440px;
   --modal-wide-w: 640px;
   --foot-btn-w: 108px;
+  --point-actions-w: 118px;
+  --conf-w: 76px;
   --editor-h: calc(100vh - 300px);
 
   /* Motion */

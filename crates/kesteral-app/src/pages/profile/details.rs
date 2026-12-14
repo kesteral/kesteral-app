@@ -515,7 +515,7 @@ fn PointRow(d: DataPoint, #[prop(into)] on_edit: Callback<()>, #[prop(into)] on_
                     }
                 })}
             </span>
-            <span class=confidence_class(d.confidence)>{d.confidence.label()}</span>
+            <span class=format!("{} conf", confidence_class(d.confidence))>{d.confidence.label()}</span>
             <span class="row-actions">
                 <button class="btn icon-only" aria-label="Copy" data-tip="Copy" on:click=move |_| copy_text(copy_value.clone(), toasts, "to clipboard")>
                     <Icon name=IconName::Copy small=true />

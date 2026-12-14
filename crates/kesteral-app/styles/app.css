@@ -1340,8 +1340,19 @@ input[type="date"] {
 .point {
   min-height: 52px;
 }
+/* Fixed widths so the rating lines up on every row, whatever buttons the row has. */
+.point .row-actions {
+  width: var(--point-actions-w);
+}
+.tag.conf {
+  flex: none;
+  justify-content: center;
+  min-width: var(--conf-w);
+}
 .row-actions {
   display: flex;
+  flex: none;
+  justify-content: flex-end;
   gap: 2px;
   opacity: 0;
   transition: opacity var(--dur) var(--ease);
