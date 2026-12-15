@@ -41,6 +41,8 @@ fn main() {
             commands::create_note,
             commands::update_note,
             commands::delete_note,
+            commands::are_connected,
+            commands::connect_from_note,
             commands::list_person_files,
             commands::list_files,
             commands::file_info,

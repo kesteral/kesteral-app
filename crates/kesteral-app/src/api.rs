@@ -270,9 +270,36 @@ pub async fn add_files_from_paths(person_id: i64, paths: &[String], voice: bool)
     call("add_files_from_paths", &Args { person_id, paths, voice }).await
 }
 
+// ---------- Connections ----------
+
+#[derive(Serialize)]
+struct Pair {
+    a: i64,
+    b: i64,
+}
+
+pub async fn are_connected(a: i64, b: i64) -> Result<bool, String> {
+    call("are_connected", &Pair { a, b }).await
+}
+
+/// Adds a Not sure connection with "Note" as Where I found it. False if they were already connected.
+pub async fn connect_from_note(from: i64, to: i64) -> Result<bool, String> {
+    #[derive(Serialize)]
+    struct Args {
+        from: i64,
+        to: i64,
+    }
+    call("connect_from_note", &Args { from, to }).await
+}
+
 /// Sends a picked file's bytes as the raw request body, so nothing is converted to JSON.
 pub async fn upload_file(person_id: i64, file: &web_sys::File, voice: bool) -> Result<AddFilesResult, String> {
-    upload(person_id, file, false, voice).await
+    upload(person_id, file, None, false, voice).await
+}
+
+/// Like `upload_file`, but stored under `name`, e.g. for a pasted screenshot that has no real name.
+pub async fn upload_file_named(person_id: i64, file: &web_sys::File, name: &str, voice: bool) -> Result<AddFilesResult, String> {
+    upload(person_id, file, Some(name), false, voice).await
 }
 
 /// Makes an MP3 from a video's or recording's sound; it lands in Voice messages.
@@ -299,10 +326,10 @@ pub async fn set_file_voice(person_id: i64, file_id: i64, voice: bool) -> Result
 
 /// Adds a photo to the person and makes it their profile photo.
 pub async fn upload_avatar(person_id: i64, file: &web_sys::File) -> Result<AddFilesResult, String> {
-    upload(person_id, file, true, false).await
+    upload(person_id, file, None, true, false).await
 }
 
-async fn upload(person_id: i64, file: &web_sys::File, as_photo: bool, voice: bool) -> Result<AddFilesResult, String> {
+async fn upload(person_id: i64, file: &web_sys::File, name: Option<&str>, as_photo: bool, voice: bool) -> Result<AddFilesResult, String> {
     if !in_app_window() {
         return Err(NOT_IN_APP.into());
     }
@@ -311,7 +338,7 @@ async fn upload(person_id: i64, file: &web_sys::File, as_photo: bool, voice: boo
     let headers = js_sys::Object::new();
     let set = |k: &str, v: &str| js_sys::Reflect::set(&headers, &k.into(), &v.into());
     set("x-person-id", &person_id.to_string()).map_err(js_error)?;
-    set("x-file-name", &String::from(js_sys::encode_uri_component(&file.name()))).map_err(js_error)?;
+    set("x-file-name", &String::from(js_sys::encode_uri_component(&name.map_or_else(|| file.name(), str::to_string)))).map_err(js_error)?;
     if as_photo {
         set("x-avatar", "1").map_err(js_error)?;
     }

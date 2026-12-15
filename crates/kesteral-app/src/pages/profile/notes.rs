@@ -1,12 +1,14 @@
 //! Notes tab: list of notes and a Markdown editor with a live preview. Saves while you type.
+//! Typing `@` offers people to link; picking one can also add them as a connection.
 
 use std::time::Duration;
 
 use kesteral_core::markdown;
-use kesteral_core::models::Note;
+use kesteral_core::models::{Note, PersonSummary};
 use kesteral_core::time;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use leptos_router::hooks::use_navigate;
 use wasm_bindgen::JsCast;
 
 use super::use_profile;
@@ -15,6 +17,8 @@ use crate::icons::{Icon, IconName};
 use crate::ui::{now_ms, use_toasts, ConfirmDialog, Empty, Toasts};
 
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+/// How many people the `@` list shows.
+const MENTION_ROWS: usize = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SaveState {
@@ -23,12 +27,17 @@ enum SaveState {
     Saving,
 }
 
-/// Opens web links from a rendered note in the browser instead of inside the app window.
-pub fn intercept_links(e: leptos::ev::MouseEvent, toasts: Toasts) {
+/// Opens web links from a rendered note in the browser instead of inside the app window,
+/// and links to people as their profile.
+pub fn intercept_links(e: leptos::ev::MouseEvent, toasts: Toasts, open_person: impl Fn(i64)) {
     let Some(el) = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else { return };
     let Ok(Some(a)) = el.closest("a") else { return };
     e.prevent_default();
     let Some(href) = a.get_attribute("href") else { return };
+    if let Some(id) = markdown::person_link_id(&href) {
+        open_person(id);
+        return;
+    }
     if href.starts_with('#') {
         return;
     }
@@ -37,6 +46,23 @@ pub fn intercept_links(e: leptos::ev::MouseEvent, toasts: Toasts) {
             toasts.error(err);
         }
     });
+}
+
+/// A textarea's caret as a byte index into `text` (the browser counts UTF-16 units).
+fn caret_byte(text: &str, el: &web_sys::HtmlTextAreaElement) -> usize {
+    let units = el.selection_start().ok().flatten().unwrap_or(0) as usize;
+    let mut seen = 0;
+    for (i, c) in text.char_indices() {
+        if seen >= units {
+            return i;
+        }
+        seen += c.len_utf16();
+    }
+    text.len()
+}
+
+fn utf16_len(text: &str) -> u32 {
+    text.encode_utf16().count() as u32
 }
 
 #[component]
@@ -48,6 +74,37 @@ pub fn NotesTab() -> impl IntoView {
     let state = RwSignal::new(SaveState::Saved);
     let timer = StoredValue::new(None::<TimeoutHandle>);
     let deleting = RwSignal::new(false);
+    let navigate = use_navigate();
+    let open_person = Callback::new(move |id: i64| navigate(&format!("/people/{id}"), Default::default()));
+
+    // `@` mentions: everyone else, what is being typed, and the highlighted row.
+    let people = RwSignal::new(Vec::<PersonSummary>::new());
+    spawn_local(async move {
+        if let Ok(list) = api::list_people().await {
+            people.set(list.into_iter().filter(|p| p.id != profile.id).collect());
+        }
+    });
+    let mention = RwSignal::new(None::<(usize, String)>);
+    let active = RwSignal::new(0usize);
+    let input = NodeRef::<leptos::html::Textarea>::new();
+    // A person just linked who isn't a connection yet.
+    let offer = RwSignal::new(None::<(i64, String)>);
+    let matches = Memo::new(move |_| {
+        let Some((_, q)) = mention.get() else { return Vec::new() };
+        people.with(|all| {
+            let mut found = kesteral_core::fuzzy::rank(&q, all.clone(), |p| {
+                std::iter::once(p.name.as_str()).chain(p.aka.as_deref()).collect()
+            });
+            found.truncate(MENTION_ROWS);
+            found
+        })
+    });
+    let find_mention = move || {
+        let Some(el) = input.get_untracked() else { return };
+        let text = el.value();
+        mention.set(markdown::mention_query(&text, caret_byte(&text, &el)));
+        active.set(0);
+    };
 
     let save_now = move || {
         if let Some(h) = timer.try_get_value().flatten() {
@@ -90,8 +147,40 @@ pub fn NotesTab() -> impl IntoView {
         timer.set_value(set_timeout_with_handle(save_now, SAVE_DELAY).ok());
     };
 
+    let link_person = move |p: PersonSummary| {
+        let (Some(el), Some((at, query))) = (input.get_untracked(), mention.get_untracked()) else { return };
+        mention.set(None);
+        let text = el.value();
+        let end = (at + 1 + query.len()).min(text.len());
+        let link = markdown::mention(&p.name, p.id);
+        let new_text = format!("{}{link} {}", &text[..at], &text[end..]);
+        let caret = utf16_len(&text[..at]) + utf16_len(&link) + 1;
+        el.set_value(&new_text);
+        let _ = el.set_selection_range(caret, caret);
+        on_type(new_text);
+        let (me, other, name) = (profile.id, p.id, p.name);
+        spawn_local(async move {
+            if let Ok(false) = api::are_connected(me, other).await {
+                offer.set(Some((other, name)));
+            }
+        });
+    };
+
+    let connect = move |_| {
+        let Some((other, name)) = offer.get_untracked() else { return };
+        offer.set(None);
+        spawn_local(async move {
+            match api::connect_from_note(profile.id, other).await {
+                Ok(_) => toasts.show(format!("Added {name} as a connection")),
+                Err(e) => toasts.error(e),
+            }
+        });
+    };
+
     let select = move |n: &Note| {
         save_now();
+        mention.set(None);
+        offer.set(None);
         selected.set(Some(n.id));
         draft.set(n.body.clone());
         state.set(SaveState::Saved);
@@ -207,23 +296,108 @@ pub fn NotesTab() -> impl IntoView {
                         </button>
                     </header>
                     <div class="split">
-                        <textarea
-                            class="note-input"
-                            aria-label="Note"
-                            spellcheck="true"
-                            placeholder="Write in Markdown: # heading, **bold**, - list, [link](https://...)"
-                            prop:value=move || draft.get()
-                            on:input=move |e| on_type(event_target_value(&e))
-                            on:blur=move |_| save_now()
-                            on:keydown=move |e| {
-                                if (e.ctrl_key() || e.meta_key()) && e.key().eq_ignore_ascii_case("s") {
-                                    e.prevent_default();
+                        <div class="note-edit">
+                            <textarea
+                                node_ref=input
+                                class="note-input"
+                                aria-label="Note"
+                                aria-autocomplete="list"
+                                aria-controls="mention-list"
+                                aria-expanded=move || (!matches.with(Vec::is_empty)).to_string()
+                                spellcheck="true"
+                                placeholder="Write in Markdown: # heading, **bold**, - list. Type @ to link a person."
+                                prop:value=move || draft.get()
+                                on:input=move |e| {
+                                    on_type(event_target_value(&e));
+                                    find_mention();
+                                }
+                                on:click=move |_| find_mention()
+                                on:blur=move |_| {
+                                    mention.set(None);
                                     save_now();
                                 }
-                            }
-                        ></textarea>
-                        <div class="markdown" on:click=move |e| intercept_links(e, toasts) inner_html=move || preview.get()></div>
+                                on:keydown=move |e| {
+                                    if (e.ctrl_key() || e.meta_key()) && e.key().eq_ignore_ascii_case("s") {
+                                        e.prevent_default();
+                                        save_now();
+                                        return;
+                                    }
+                                    let n = matches.with_untracked(Vec::len);
+                                    if n == 0 {
+                                        return;
+                                    }
+                                    match e.key().as_str() {
+                                        "ArrowDown" => {
+                                            e.prevent_default();
+                                            active.update(|a| *a = (*a + 1) % n);
+                                        }
+                                        "ArrowUp" => {
+                                            e.prevent_default();
+                                            active.update(|a| *a = (*a + n - 1) % n);
+                                        }
+                                        "Enter" | "Tab" => {
+                                            e.prevent_default();
+                                            if let Some(p) = matches.with_untracked(|m| m.get(active.get_untracked()).cloned()) {
+                                                link_person(p);
+                                            }
+                                        }
+                                        "Escape" => {
+                                            e.prevent_default();
+                                            e.stop_propagation();
+                                            mention.set(None);
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                on:keyup=move |e| {
+                                    if matches!(e.key().as_str(), "ArrowLeft" | "ArrowRight" | "Home" | "End") {
+                                        find_mention();
+                                    }
+                                }
+                            ></textarea>
+                            <Show when=move || mention.with(Option::is_some)>
+                                <ul class="picker-list mention-list" id="mention-list" role="listbox" aria-label="People">
+                                    {move || {
+                                        let list = matches.get();
+                                        if list.is_empty() {
+                                            return view! { <li class="picker-empty">"No one by that name"</li> }.into_any();
+                                        }
+                                        list.into_iter().enumerate().map(|(i, p)| {
+                                            let hint = p.aka.clone();
+                                            let name = p.name.clone();
+                                            view! {
+                                                <li
+                                                    class="picker-item"
+                                                    role="option"
+                                                    aria-selected=move || (active.get() == i).to_string()
+                                                    on:mousedown=move |e| {
+                                                        e.prevent_default();
+                                                        link_person(p.clone());
+                                                    }
+                                                    on:mouseenter=move |_| active.set(i)
+                                                >
+                                                    <span>{name}</span>
+                                                    {hint.map(|h| view! { <span class="picker-hint">{h}</span> })}
+                                                </li>
+                                            }
+                                        }).collect_view().into_any()
+                                    }}
+                                </ul>
+                            </Show>
+                        </div>
+                        <div
+                            class="markdown"
+                            on:click=move |e| intercept_links(e, toasts, move |id| open_person.run(id))
+                            inner_html=move || preview.get()
+                        ></div>
                     </div>
+                    {move || offer.get().map(|(_, name)| view! {
+                        <div class="note-offer">
+                            <span>{format!("Add {name} as a connection?")}</span>
+                            <button class="btn small primary" on:click=connect>"Add connection"</button>
+                            <button class="btn small" on:click=move |_| offer.set(None)>"Not now"</button>
+                        </div>
+                    })}
                 </section>
             </div>
         </Show>

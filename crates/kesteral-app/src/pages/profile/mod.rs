@@ -104,6 +104,37 @@ impl Tab {
     }
 }
 
+/// Whether a text box has focus, so a paste shouldn't switch tabs under the cursor.
+fn typing() -> bool {
+    let active = web_sys::window().and_then(|w| w.document()).and_then(|d| d.active_element());
+    active.is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA"))
+}
+
+/// Screenshots arrive as "image.png": name them by the time they were pasted instead.
+fn pasted_name(name: &str, mime: &str) -> String {
+    let generic = name.is_empty() || name.rsplit_once('.').is_some_and(|(stem, _)| stem == "image");
+    if !generic {
+        return name.to_string();
+    }
+    let ext = match mime {
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        _ => "png",
+    };
+    let d = js_sys::Date::new_0();
+    format!(
+        "Screenshot {}-{:02}-{:02} {:02}.{:02}.{:02}.{ext}",
+        d.get_full_year(),
+        d.get_month() + 1,
+        d.get_date(),
+        d.get_hours(),
+        d.get_minutes(),
+        d.get_seconds()
+    )
+}
+
 /// `/people/:id`. Rebuilt whenever the id changes so no state leaks between profiles.
 #[component]
 pub fn ProfilePage() -> impl IntoView {
@@ -186,6 +217,50 @@ fn ProfileView(id: i64) -> impl IntoView {
     });
     let stop = send_wrapper::SendWrapper::new(stop);
     on_cleanup(move || (stop.take())());
+
+    // Ctrl+V with a screenshot or copied files adds them here. Pasting text works as usual.
+    let paste = window_event_listener(leptos::ev::paste, {
+        let set_tab = set_tab.clone();
+        move |e: web_sys::Event| {
+            let Some(e) = e.dyn_ref::<web_sys::ClipboardEvent>() else { return };
+            let Some(list) = e.clipboard_data().and_then(|d| d.files()) else { return };
+            let files: Vec<web_sys::File> = (0..list.length()).filter_map(|i| list.get(i)).collect();
+            if files.is_empty() {
+                return;
+            }
+            e.prevent_default();
+            let voice = tab.get_untracked() == Tab::Voice;
+            if !voice && !typing() {
+                let photos = files.iter().all(|f| f.type_().starts_with("image/"));
+                set_tab(if photos { Tab::Pictures } else { Tab::Files });
+            }
+            spawn_local(async move {
+                let mut total = kesteral_core::models::AddFilesResult::default();
+                let mut error = None;
+                for f in &files {
+                    let name = pasted_name(&f.name(), &f.type_());
+                    match api::upload_file_named(id, f, &name, voice).await {
+                        Ok(r) => {
+                            total.added += r.added;
+                            total.already += r.already;
+                            total.failed.extend(r.failed);
+                        }
+                        Err(err) => {
+                            total.failed.push(name);
+                            error = Some(err);
+                        }
+                    }
+                }
+                match error {
+                    Some(err) if total.added == 0 => toasts.error(err),
+                    _ => files::report(toasts, Ok(total)),
+                }
+                profile.reload_files();
+                profile.reload_person();
+            });
+        }
+    });
+    on_cleanup(move || paste.remove());
 
     let counts = move |t: Tab| -> usize {
         match t {

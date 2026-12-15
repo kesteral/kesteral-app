@@ -1463,12 +1463,34 @@ input[type="date"] {
   height: var(--editor-h);
   min-height: 320px;
 }
+.note-edit {
+  position: relative;
+  min-height: 0;
+  border-right: var(--border-w) solid var(--border);
+}
+.mention-list {
+  top: auto;
+  bottom: var(--sp-3);
+  left: var(--sp-3);
+  width: 280px;
+}
+.note-offer {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-top: var(--border-w) solid var(--border);
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+}
+.note-offer > span {
+  margin-right: auto;
+}
 .note-input {
   width: 100%;
   height: 100%;
   padding: var(--sp-4);
   border: 0;
-  border-right: var(--border-w) solid var(--border);
   background: none;
   color: var(--text);
   font-family: var(--font-mono);
@@ -1527,6 +1549,15 @@ input[type="date"] {
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
+}
+.markdown a[href^="#person-"] {
+  padding: 0 4px;
+  border-radius: var(--radius-box);
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.markdown a[href^="#person-"]:hover {
+  text-decoration: underline;
 }
 .markdown code {
   padding: 1px 4px;

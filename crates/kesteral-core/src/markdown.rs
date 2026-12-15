@@ -39,6 +39,46 @@ fn safe_url(url: CowStr<'_>) -> CowStr<'_> {
     }
 }
 
+/// Links to another person are written `[@Name](#person-12)`, so they stay plain Markdown.
+pub const PERSON_LINK: &str = "#person-";
+
+/// The text inserted when a person is picked after typing `@` in a note.
+pub fn mention(name: &str, id: i64) -> String {
+    let name: String = name.chars().filter(|c| !matches!(c, '[' | ']' | '\n' | '\r')).collect();
+    format!("[@{}]({PERSON_LINK}{id})", name.trim())
+}
+
+/// The person a link points to, if it is a person link.
+pub fn person_link_id(href: &str) -> Option<i64> {
+    href.strip_prefix(PERSON_LINK)?.parse().ok().filter(|id| *id > 0)
+}
+
+/// Every person a note links to, in order, without repeats.
+pub fn mentioned_ids(src: &str) -> Vec<i64> {
+    let mut out = Vec::new();
+    for ev in Parser::new(src) {
+        if let Event::Start(Tag::Link { dest_url, .. }) = ev {
+            if let Some(id) = person_link_id(&dest_url) {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The `@` being typed just before the caret, as (where the `@` is, what follows it).
+/// It must start a word and the text after it may not span lines.
+pub fn mention_query(text: &str, caret: usize) -> Option<(usize, String)> {
+    let before = text.get(..caret)?;
+    let at = before.rfind('@')?;
+    let query = &before[at + 1..];
+    let starts_word = before[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || c == '(');
+    let plain = !query.contains(['\n', '\r', '[', ']', '@']) && query.chars().count() <= 40 && !query.starts_with(' ');
+    (starts_word && plain).then(|| (at, query.to_string()))
+}
+
 /// First non-empty line without Markdown markers, for note titles in a list.
 pub fn first_line(src: &str) -> String {
     let line = src.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
@@ -78,6 +118,27 @@ mod tests {
         assert!(!html.contains("javascript:"));
         assert!(!html.contains("file:"));
         assert!(html.contains("https://example.com"));
+    }
+
+    #[test]
+    fn mentions_render_and_parse() {
+        let m = mention("Ana [the] Smith", 12);
+        assert_eq!(m, "[@Ana the Smith](#person-12)");
+        let note = format!("Met {m} and {} and {m} again", mention("Bo", 3));
+        assert!(to_html(&note).contains("href=\"#person-12\""));
+        assert_eq!(mentioned_ids(&note), vec![12, 3]);
+        assert_eq!(person_link_id("#person-x"), None);
+        assert_eq!(person_link_id("https://a.com"), None);
+    }
+
+    #[test]
+    fn finds_the_mention_being_typed() {
+        assert_eq!(mention_query("hi @an", 6), Some((3, "an".into())));
+        assert_eq!(mention_query("@", 1), Some((0, String::new())));
+        assert_eq!(mention_query("Ana Sm", 6), None);
+        assert_eq!(mention_query("mail a@b.com", 12), None, "not inside a word");
+        assert_eq!(mention_query("hi @an\nx", 8), None, "not across lines");
+        assert_eq!(mention_query("hi @ana smith", 13), Some((3, "ana smith".into())));
     }
 
     #[test]

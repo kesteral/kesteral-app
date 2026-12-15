@@ -10,7 +10,7 @@ use kesteral_core::models::{
 };
 use kesteral_core::paths::DataPaths;
 use kesteral_core::rusqlite::Connection;
-use kesteral_core::{convert, dashboard, notes, people, points, settings, vault};
+use kesteral_core::{connections, convert, dashboard, notes, people, points, settings, vault};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, State};
@@ -140,6 +140,18 @@ pub fn update_note(state: State<'_, AppState>, id: i64, body: String) -> CmdResu
 #[tauri::command]
 pub fn delete_note(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
     notes::delete(&*db(&state)?, id).map_err(err)
+}
+
+// ---------- Connections ----------
+
+#[tauri::command]
+pub fn are_connected(state: State<'_, AppState>, a: i64, b: i64) -> CmdResult<bool> {
+    connections::exists_between(&*db(&state)?, a, b).map_err(err)
+}
+
+#[tauri::command]
+pub fn connect_from_note(state: State<'_, AppState>, from: i64, to: i64) -> CmdResult<bool> {
+    connections::add_from_note(&*db(&state)?, from, to).map_err(err)
 }
 
 // ---------- Files ----------
