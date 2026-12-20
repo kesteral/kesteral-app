@@ -1,6 +1,7 @@
 //! Details and Accounts tabs: the About fields plus rated details in sections, and accounts with site presets.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
 
 use kesteral_core::fields::{self, normalize};
 use kesteral_core::models::{Confidence, DataPoint, PersonInput, PointInput, PointKind};
@@ -28,11 +29,40 @@ const SECTIONS: &[(&str, &[PointKind])] = &[
         PointKind::Disorder,
         PointKind::IdNumber,
     ]),
+    ("Family", &[PointKind::Family]),
     ("Location", &[PointKind::Location, PointKind::PastLocation, PointKind::Address]),
     ("Contact", &[PointKind::Phone, PointKind::Email, PointKind::Device]),
     ("Online", &[PointKind::Username, PointKind::Ip, PointKind::Domain, PointKind::Wallet]),
     ("Other", &[PointKind::Plate, PointKind::Event, PointKind::Custom]),
 ];
+
+/// Who a Family detail is. Stored as the detail's label.
+const FAMILY: &[&str] = &["Mom", "Dad"];
+
+thread_local! {
+    /// Account sites the user folded away; kept while the app runs, like the sidebar groups.
+    static FOLDED_SITES: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// Name of the group an account goes under, and the key it's grouped by.
+fn site_group(d: &DataPoint) -> (String, String) {
+    let name = d.label.clone().filter(|l| !l.trim().is_empty()).unwrap_or_else(|| sites::OTHER.name.to_string());
+    let key = name.trim().to_lowercase();
+    (name, key)
+}
+
+/// Accounts split into one group per site, in the order given.
+fn group_by_site(list: Vec<DataPoint>) -> Vec<(String, String, Vec<DataPoint>)> {
+    let mut groups: Vec<(String, String, Vec<DataPoint>)> = Vec::new();
+    for d in list {
+        let (name, key) = site_group(&d);
+        match groups.iter_mut().find(|g| g.1 == key) {
+            Some(g) => g.2.push(d),
+            None => groups.push((name, key, vec![d])),
+        }
+    }
+    groups
+}
 
 fn detail_kinds() -> Vec<PointKind> {
     SECTIONS.iter().flat_map(|(_, k)| k.iter().copied()).collect()
@@ -62,6 +92,7 @@ fn kind_aliases(kind: PointKind) -> &'static [&'static str] {
         PointKind::Gender => &["sex", "male", "female", "pronouns", "man", "woman"],
         PointKind::FavoriteColor => &["colour", "favourite color", "favourite colour", "likes"],
         PointKind::Disorder => &["condition", "diagnosis", "illness", "health", "mental", "adhd", "autism", "medical"],
+        PointKind::Family => &["family name", "parent", "parents", "dad", "father", "papa", "mom", "mum", "mother", "mama"],
         PointKind::Account => &[],
     }
 }
@@ -256,6 +287,15 @@ fn PointList(mode: Mode) -> impl IntoView {
         }
     });
     let searching = move || !query.with(|q| q.trim().is_empty());
+    let folded = RwSignal::new(FOLDED_SITES.with(|f| f.borrow().clone()));
+    let toggle_site = move |key: String| {
+        folded.update(|f| {
+            if !f.remove(&key) {
+                f.insert(key);
+            }
+        });
+        FOLDED_SITES.with(|f| *f.borrow_mut() = folded.get_untracked());
+    };
     let (title, add_label, empty_text, search_hint) = match mode {
         Mode::Details => (
             "Details",
@@ -298,7 +338,7 @@ fn PointList(mode: Mode) -> impl IntoView {
         });
     });
 
-    let row = move |d: DataPoint| {
+    let row = move |d: DataPoint, grouped: bool| {
         let id = d.id;
         let shown = d.clone();
         let save = Callback::new(move |input: PointInput| {
@@ -322,6 +362,7 @@ fn PointList(mode: Mode) -> impl IntoView {
                 fallback=move || view! {
                     <PointRow
                         d=shown.clone()
+                        grouped=grouped
                         on_edit=move || { adding.set(false); editing.set(Some(id)); }
                         on_delete=Callback::new(move |d: DataPoint| deleting.set(Some(d)))
                     />
@@ -373,8 +414,39 @@ fn PointList(mode: Mode) -> impl IntoView {
                     };
                     return view! { <Empty icon=icon text=text compact=true /> }.into_any();
                 }
-                if mode == Mode::Accounts || searching() {
-                    return view! { <ul class="list">{list.into_iter().map(row).collect_view()}</ul> }.into_any();
+                if searching() {
+                    return view! { <ul class="list">{list.into_iter().map(|d| row(d, false)).collect_view()}</ul> }.into_any();
+                }
+                if mode == Mode::Accounts {
+                    return group_by_site(list)
+                        .into_iter()
+                        .map(|(name, key, accounts)| {
+                            let count = accounts.len();
+                            let k = key.clone();
+                            let is_folded = move || folded.with(|f| f.contains(&k));
+                            let k = key.clone();
+                            let is_folded2 = is_folded.clone();
+                            view! {
+                                <div class="section site-group" class:closed=is_folded>
+                                    <button
+                                        class="site-head"
+                                        aria-expanded=move || (!is_folded2()).to_string()
+                                        on:click=move |_| toggle_site(k.clone())
+                                    >
+                                        <Icon name=IconName::Chevron small=true />
+                                        <span class="site-name">{name}</span>
+                                        <span class="site-count">{count}</span>
+                                    </button>
+                                    <div class="site-body">
+                                        <div>
+                                            <ul class="list">{accounts.into_iter().map(|d| row(d, true)).collect_view()}</ul>
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        })
+                        .collect_view()
+                        .into_any();
                 }
                 SECTIONS
                     .iter()
@@ -383,7 +455,7 @@ fn PointList(mode: Mode) -> impl IntoView {
                         (!in_section.is_empty()).then(|| view! {
                             <div class="section">
                                 <h3 class="section-title">{*name}</h3>
-                                <ul class="list">{in_section.into_iter().map(row).collect_view()}</ul>
+                                <ul class="list">{in_section.into_iter().map(|d| row(d, false)).collect_view()}</ul>
                             </div>
                         })
                     })
@@ -478,14 +550,22 @@ fn link_for(d: &DataPoint) -> Option<(String, &'static str)> {
 }
 
 #[component]
-fn PointRow(d: DataPoint, #[prop(into)] on_edit: Callback<()>, #[prop(into)] on_delete: Callback<DataPoint>) -> impl IntoView {
+fn PointRow(
+    d: DataPoint,
+    #[prop(into)] on_edit: Callback<()>,
+    #[prop(into)] on_delete: Callback<DataPoint>,
+    /// Shown under a site heading, so the site tag would repeat it.
+    #[prop(optional)]
+    grouped: bool,
+) -> impl IntoView {
     let toasts = use_toasts();
-    let tag = if d.kind == PointKind::Custom || d.kind == PointKind::Account {
+    let named_by_label = matches!(d.kind, PointKind::Custom | PointKind::Account | PointKind::Family);
+    let tag = if named_by_label {
         d.label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| d.kind.label().to_string())
     } else {
         d.kind.label().to_string()
     };
-    let label = (d.kind != PointKind::Custom && d.kind != PointKind::Account).then(|| d.label.clone()).flatten();
+    let label = (!named_by_label).then(|| d.label.clone()).flatten();
     let (main, lines) = describe(&d);
     let link = link_for(&d);
     let login = d.extra.get(fields::LOGIN).cloned();
@@ -496,7 +576,7 @@ fn PointRow(d: DataPoint, #[prop(into)] on_edit: Callback<()>, #[prop(into)] on_
 
     view! {
         <li class="row hoverable point">
-            <span class="tag kind">{tag}</span>
+            {(!grouped).then(|| view! { <span class="tag kind">{tag}</span> })}
             <span class="row-main">
                 <div class="row-title selectable">
                     <span class="mono">{main}</span>
@@ -596,6 +676,12 @@ fn PointForm(
     let problem = RwSignal::new(None::<String>);
     let editing = initial.is_some();
 
+    // Family: Mom or Dad, kept in the label. Anything else saved there starts as Mom.
+    let family_role = move || {
+        let l = label.get();
+        FAMILY.iter().find(|r| r.eq_ignore_ascii_case(l.trim())).unwrap_or(&FAMILY[0]).to_string()
+    };
+
     // Accounts: the picked preset. A saved site name that isn't a preset means "Other site" with that name.
     let start_label = label.get_untracked();
     let site_key = RwSignal::new(if start_label.is_empty() {
@@ -618,7 +704,9 @@ fn PointForm(
             ex.remove(fields::LOGIN);
             ex.remove(fields::PASSWORD);
         }
-        let saved_label = if k != PointKind::Account {
+        let saved_label = if k == PointKind::Family {
+            Some(family_role())
+        } else if k != PointKind::Account {
             opt(label.get_untracked())
         } else if is_other() {
             opt(label.get_untracked()).filter(|l| sites::find(l).name == sites::OTHER.name)
@@ -648,6 +736,7 @@ fn PointForm(
         PointKind::Gender => "e.g. Female, Male, Non-binary",
         PointKind::FavoriteColor => "e.g. Purple",
         PointKind::Disorder => "e.g. ADHD, asthma",
+        PointKind::Family => "First and last name",
         PointKind::Device => "iPhone 15 Pro, Galaxy S23…",
         PointKind::Address => "Street, number, postcode",
         PointKind::Ip => "203.0.113.7",
@@ -739,6 +828,27 @@ fn PointForm(
                         <ExtraInput extra=extra key=fields::FROM label="From".to_string() placeholder="2019 or 2019-05".to_string() />
                         <ExtraInput extra=extra key=fields::TO label="To".to_string() placeholder="2022".to_string() />
                     })}
+                </div>
+            }.into_any(),
+            PointKind::Family => view! {
+                <div class="form-row bottom">
+                    <div class="field">
+                        <span class="field-label">"Who"</span>
+                        <div class="seg" role="radiogroup" aria-label="Who">
+                            {FAMILY.iter().map(|role| view! {
+                                <button type="button" role="radio" class="seg-item"
+                                    aria-checked=move || (family_role() == *role).to_string()
+                                    on:click=move |_| label.set(role.to_string())>
+                                    {*role}
+                                </button>
+                            }).collect_view()}
+                        </div>
+                    </div>
+                    <label class="field grow">
+                        <span class="field-label">"Full name"</span>
+                        <input class="input" type="text" placeholder=value_placeholder autofocus=editing
+                            prop:value=move || value.get() on:input=move |e| value.set(event_target_value(&e)) />
+                    </label>
                 </div>
             }.into_any(),
             PointKind::Birthday => view! {
@@ -872,6 +982,33 @@ mod tests {
         assert_eq!(first("moved"), "Past location");
         assert_eq!(first("iphone"), "Phone model");
         assert_eq!(first("number"), "Phone");
+    }
+
+    #[test]
+    fn accounts_group_by_site_ignoring_case() {
+        let acct = |id: i64, site: Option<&str>| DataPoint {
+            id,
+            kind: PointKind::Account,
+            label: site.map(str::to_string),
+            person_id: 1,
+            value: format!("user{id}"),
+            extra: BTreeMap::new(),
+            source: None,
+            found_on: None,
+            confidence: Confidence::Unverified,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let groups = group_by_site(vec![
+            acct(1, Some("Discord")),
+            acct(2, Some("discord")),
+            acct(3, Some("TikTok")),
+            acct(4, None),
+            acct(5, Some("  ")),
+        ]);
+        let shape: Vec<(&str, Vec<i64>)> =
+            groups.iter().map(|(n, _, ds)| (n.as_str(), ds.iter().map(|d| d.id).collect())).collect();
+        assert_eq!(shape, [("Discord", vec![1, 2]), ("TikTok", vec![3]), (sites::OTHER.name, vec![4, 5])]);
     }
 
     #[test]

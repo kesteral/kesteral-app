@@ -1904,6 +1904,55 @@ button.tile-thumb:hover {
   padding: var(--sp-3) var(--sp-4) 0;
 }
 
+/* Accounts grouped by site, each group folds away */
+.site-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-box);
+  background: none;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--dur) var(--ease);
+}
+.site-head .icon {
+  color: var(--text-faint);
+  transition: transform var(--dur) var(--ease);
+}
+.site-head:hover .icon {
+  color: var(--text-muted);
+}
+.site-group.closed .site-head {
+  padding-bottom: var(--sp-3);
+}
+.site-group.closed .site-head .icon {
+  transform: rotate(-90deg);
+}
+.site-count {
+  color: var(--text-faint);
+  font-weight: var(--fw-medium);
+}
+.site-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--dur) var(--ease);
+}
+.site-group.closed .site-body {
+  grid-template-rows: 0fr;
+}
+.site-body > div {
+  overflow: hidden;
+}
+.site-group.closed .site-body > div {
+  visibility: hidden;
+}
+
 .row-title .row-label {
   margin-left: var(--sp-2);
   color: var(--text-faint);

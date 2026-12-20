@@ -100,10 +100,11 @@ pub enum PointKind {
     Gender,
     FavoriteColor,
     Disorder,
+    Family,
 }
 
 impl PointKind {
-    pub const ALL: [PointKind; 22] = [
+    pub const ALL: [PointKind; 23] = [
         PointKind::Email,
         PointKind::Phone,
         PointKind::Username,
@@ -126,6 +127,7 @@ impl PointKind {
         PointKind::Gender,
         PointKind::FavoriteColor,
         PointKind::Disorder,
+        PointKind::Family,
     ];
 
     pub fn as_db(self) -> &'static str {
@@ -152,6 +154,7 @@ impl PointKind {
             PointKind::Gender => "gender",
             PointKind::FavoriteColor => "favorite_color",
             PointKind::Disorder => "disorder",
+            PointKind::Family => "family",
         }
     }
 
@@ -183,6 +186,7 @@ impl PointKind {
             PointKind::Gender => "Gender",
             PointKind::FavoriteColor => "Favorite color",
             PointKind::Disorder => "Disorder",
+            PointKind::Family => "Family",
         }
     }
 }
