@@ -6,22 +6,23 @@ license.workspace = true
 
 [features]
 default = ["db"]
-# Storage layer (SQLite, filesystem). Off for the WASM UI, which only needs the models.
-db = ["dep:rusqlite", "dep:serde_json", "dep:thiserror", "dep:sha2", "dep:image", "dep:kamadak-exif", "dep:symphonia", "dep:mp3lame-encoder"]
+# Storage (SQLite, files, backups). Off for the WASM UI, which only needs the models and pure logic.
+db = ["dep:rusqlite", "dep:thiserror", "dep:sha2", "dep:image", "dep:kamadak-exif", "dep:symphonia", "dep:mp3lame-encoder", "dep:zip", "dep:csv"]
 
 [dependencies]
 serde.workspace = true
-serde_json = { workspace = true, optional = true }
-thiserror = { workspace = true, optional = true }
-rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+serde_json.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+thiserror = { workspace = true, optional = true }
+rusqlite = { version = "0.32", features = ["bundled", "backup"], optional = true }
 sha2 = { version = "0.10", optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"], optional = true }
 kamadak-exif = { version = "0.6", optional = true }
 # Reads the sound from videos and audio files, for Convert to MP3.
 symphonia = { version = "0.5", default-features = false, features = ["isomp4", "mkv", "ogg", "aac", "alac", "mp3", "flac", "vorbis", "pcm", "wav", "adpcm"], optional = true }
 mp3lame-encoder = { version = "0.2", optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
+csv = { version = "1", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
-serde_json.workspace = true

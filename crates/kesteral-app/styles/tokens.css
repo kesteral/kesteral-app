@@ -1,4 +1,4 @@
-/* Design tokens. Every color, radius, size and timing used by the UI lives here. */
+/* Every color, size, radius and timing the app uses. app.css and the canvas code only read from here. */
 
 @font-face {
   font-family: "Inter";
@@ -28,63 +28,88 @@
 }
 
 :root {
-  /* Color: dark (default) */
+  /* Surfaces, darkest to lightest */
   --bg: #0a0a0b;
   --panel: #131315;
-  --panel-raised: #18181b;
+  --panel-raised: #17171a;
+  --sunken: #0e0e10;
   --hover: #1a1a1d;
   --border: #222226;
-  --border-strong: #2e2e33;
+  --border-strong: #34343a;
+
+  /* Text */
   --text: #ffffff;
   --text-body: #d4d4d8;
   --text-muted: #8a8a93;
-  --text-faint: #818189;
+
+  /* Purple: what's current, chosen or certain */
   --accent: #8b5cf6;
-  --accent-hover: #9d74f8;
-  --accent-text: #9d74f8;
-  --accent-soft-hover: rgba(139, 92, 246, 0.22);
-  --accent-line: rgba(139, 92, 246, 0.4);
-  --accent-line-hover: rgba(139, 92, 246, 0.6);
+  --accent-text: #a684f9;
   --accent-soft: rgba(139, 92, 246, 0.14);
-  --accent-softer: rgba(139, 92, 246, 0.08);
+  --accent-soft-hover: rgba(139, 92, 246, 0.24);
+  --accent-line: rgba(139, 92, 246, 0.42);
+  --accent-line-hover: rgba(139, 92, 246, 0.7);
   --on-accent: #ffffff;
-  --focus-ring: rgba(139, 92, 246, 0.55);
-  --track: #232327;
-  --switch-knob: #ffffff;
-  --warn: #e3a645;
-  --warn-soft: rgba(227, 166, 69, 0.12);
-  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --focus-ring: #8b5cf6;
+
+  /* Losing something */
   --danger: #f0616d;
   --danger-soft: rgba(240, 97, 109, 0.12);
-  --danger-fill: #c42b37;
-  --danger-fill-hover: #b82632;
-  --overlay: rgba(0, 0, 0, 0.6);
-  --viewer-bg: rgba(6, 6, 7, 0.96);
+  --danger-soft-hover: rgba(240, 97, 109, 0.2);
+  --danger-line: rgba(240, 97, 109, 0.45);
+
+  /* Pieces */
+  --track: #2a2a2f;
+  --knob: #ffffff;
+  --overlay: rgba(0, 0, 0, 0.62);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --drop-bg: rgba(10, 10, 11, 0.84);
+
+  /* Graph and map, read by the canvas code */
+  --edge: #34343a;
+  --edge-strong: #55555e;
+  --map-land: #1c1c20;
+  --marker: #7c3aed;
+
+  /* The viewer stays dark in both themes, so photos look the same */
+  --viewer-bg: #070708;
   --viewer-text: #f4f4f5;
-  --drop-bg: rgba(10, 10, 11, 0.72);
-  --thumb-bg: #0e0e10;
+  --viewer-muted: #a1a1aa;
+  --viewer-hover: rgba(255, 255, 255, 0.12);
+
+  /* Print */
+  --paper: #ffffff;
+  --ink: #141416;
+  --ink-soft: #55555c;
+  --ink-line: #d0d0d6;
 
   /* Shape */
   --radius-box: 3px;
   --radius-pill: 999px;
-  --border-w: 1px;
+  --line: 1px;
+  --slant: -18deg;
 
   /* Type */
   --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-  --fs-xs: 11px;
+  --fs-xs: 11.5px;
   --fs-sm: 12.5px;
   --fs-md: 14px;
   --fs-lg: 16px;
-  --fs-stat: 30px;
-  --fs-title: 28px;
+  --fs-xl: 22px;
+  --fs-title: 30px;
+  --fs-stat: 34px;
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
   --fw-bold: 700;
-  --tracking-label: 0.06em;
+  --tight: -0.022em;
+  --lh: 1.45;
+  --lh-tight: 1.15;
+  --lh-read: 1.6;
 
   /* Space */
+  --sp-0: 2px;
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -92,31 +117,35 @@
   --sp-5: 20px;
   --sp-6: 24px;
   --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 56px;
 
-  /* Layout */
+  /* Sizes */
   --sidebar-w: 215px;
+  --rail-w: 56px;
   --topbar-h: 52px;
   --control-h: 32px;
-  --search-w: 300px;
-  --icon-sm: 14px;
-  --icon-md: 16px;
-  --icon-stroke: 1.6;
-  --avatar-sm: 28px;
-  --avatar-md: 32px;
-  --bar-h: 3px;
-  --switch-w: 30px;
-  --switch-h: 17px;
-  --content-max: 1320px;
-  --avatar-lg: 56px;
-  --tile-min: 148px;
-  --info-w: 300px;
-  --notes-list-w: 250px;
-  --modal-w: 440px;
-  --modal-wide-w: 640px;
-  --foot-btn-w: 108px;
-  --point-actions-w: 118px;
-  --conf-w: 76px;
-  --editor-h: calc(100vh - 300px);
+  --control-sm: 26px;
+  --icon: 17px;
+  --icon-sm: 15px;
+  --stroke: 1.6;
+  --avatar-xs: 22px;
+  --avatar: 32px;
+  --avatar-lg: 52px;
+  --avatar-xl: 84px;
+  --content-max: 1340px;
+  --side-w: 312px;
+  --search-w: 320px;
+  --filter-w: 260px;
+  --key-w: 148px;
+  --rating-w: 92px;
+  --actions-w: 116px;
+  --modal-w: 460px;
+  --modal-wide-w: 760px;
+  --palette-w: 640px;
+  --notes-w: 256px;
+  --graph-small-h: 260px;
+  --fill-h: calc(100vh - 176px);
 
   /* Motion */
   --dur: 150ms;
@@ -126,36 +155,39 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #fafafb;
+  --bg: #f6f6f8;
   --panel: #ffffff;
-  --panel-raised: #f4f4f6;
-  --hover: #f1f1f4;
-  --border: #e4e4e8;
-  --border-strong: #d4d4da;
+  --panel-raised: #ffffff;
+  --sunken: #f0f0f3;
+  --hover: #f1f1f5;
+  --border: #e1e1e7;
+  --border-strong: #c6c6cf;
+
   --text: #0c0c0e;
   --text-body: #2b2b31;
-  --text-muted: #6b6b74;
-  --text-faint: #6e6e77;
+  --text-muted: #62626b;
+
   --accent: #7c3aed;
-  --accent-hover: #6d28d9;
-  --accent-text: #7c3aed;
-  --accent-soft-hover: rgba(124, 58, 237, 0.16);
-  --accent-line: rgba(124, 58, 237, 0.35);
-  --accent-line-hover: rgba(124, 58, 237, 0.55);
+  --accent-text: #6d28d9;
   --accent-soft: rgba(124, 58, 237, 0.1);
-  --accent-softer: rgba(124, 58, 237, 0.06);
-  --focus-ring: rgba(124, 58, 237, 0.45);
-  --track: #e2e2e7;
-  --warn: #96610f;
-  --warn-soft: rgba(150, 97, 15, 0.1);
-  --shadow-pop: 0 8px 24px rgba(20, 20, 30, 0.12);
-  --danger: #d92d3a;
-  --danger-soft: rgba(217, 45, 58, 0.08);
-  --danger-fill: #d92d3a;
-  --danger-fill-hover: #b82632;
-  --overlay: rgba(20, 20, 28, 0.35);
-  --drop-bg: rgba(250, 250, 251, 0.78);
-  --thumb-bg: #f1f1f4;
+  --accent-soft-hover: rgba(124, 58, 237, 0.17);
+  --accent-line: rgba(124, 58, 237, 0.36);
+  --accent-line-hover: rgba(124, 58, 237, 0.62);
+  --focus-ring: #7c3aed;
+
+  --danger: #c01f2d;
+  --danger-soft: rgba(192, 31, 45, 0.08);
+  --danger-soft-hover: rgba(192, 31, 45, 0.15);
+  --danger-line: rgba(192, 31, 45, 0.4);
+
+  --track: #d5d5dc;
+  --overlay: rgba(20, 20, 28, 0.42);
+  --shadow-pop: 0 12px 32px rgba(20, 20, 30, 0.16);
+  --drop-bg: rgba(246, 246, 248, 0.88);
+
+  --edge: #cfcfd7;
+  --edge-strong: #9b9ba6;
+  --map-land: #e4e4ea;
 
   color-scheme: light;
 }

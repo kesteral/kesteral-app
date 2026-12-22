@@ -1,12 +1,9 @@
-//! Typed wrappers around Tauri's `invoke`, window drag-and-drop events and `kesteral://` URLs.
+//! The bridge to the desktop shell: one function per command, plus events and `kesteral://` URLs.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use kesteral_core::models::{
-    AddFilesResult, Dashboard, DataPoint, DoubleCheckItem, FileInfo, FileItem, FileRow, LinkInput, Note, Person, PersonInput,
-    PersonSummary, PointInput, Settings,
-};
+use kesteral_core::models::*;
 use kesteral_core::usersearch::Hit;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -25,10 +22,7 @@ extern "C" {
 }
 
 fn in_app_window() -> bool {
-    let Some(win) = web_sys::window() else {
-        return false;
-    };
-    js_sys::Reflect::get(&win, &"__TAURI__".into()).is_ok_and(|v| !v.is_undefined())
+    js_sys::Reflect::get(&js_sys::global(), &"__TAURI__".into()).is_ok_and(|v| !v.is_undefined())
 }
 
 const NOT_IN_APP: &str = "Open Kesteral from its app window to load your data.";
@@ -37,339 +31,117 @@ fn js_error(e: JsValue) -> String {
     e.as_string().unwrap_or_else(|| "Something went wrong.".into())
 }
 
-async fn call<A: Serialize, T: DeserializeOwned>(cmd: &str, args: &A) -> Result<T, String> {
+async fn call<T: DeserializeOwned>(cmd: &str, args: &impl Serialize) -> Result<T, String> {
     if !in_app_window() {
         return Err(NOT_IN_APP.into());
     }
-    let args = args
-        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-        .map_err(|e| e.to_string())?;
+    let args = args.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| e.to_string())?;
     let out = tauri_invoke(cmd, args).await.map_err(js_error)?;
     serde_wasm_bindgen::from_value(out).map_err(|e| e.to_string())
 }
 
-#[derive(Serialize)]
-struct NoArgs {}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Id {
-    id: i64,
+/// Each function calls the shell command of the same name with the same arguments.
+macro_rules! commands {
+    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => { $(
+        pub async fn $name($($arg: $ty),*) -> Result<$out, String> {
+            #[derive(Serialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args { $($arg: $ty),* }
+            call(stringify!($name), &Args { $($arg),* }).await
+        }
+    )* };
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PersonId {
-    person_id: i64,
+commands! {
+    get_dashboard() -> Dashboard;
+    map_pins() -> Vec<MapPin>;
+    get_profile(id: i64) -> Profile;
+    change_log(before: i64, limit: i64) -> Vec<ActivityItem>;
+    person_history(id: i64) -> Vec<ActivityItem>;
+    list_people() -> Vec<PersonSummary>;
+    all_tags() -> Vec<String>;
+    create_person(input: PersonInput) -> Person;
+    update_person(id: i64, input: PersonInput) -> Person;
+    delete_people(ids: Vec<i64>) -> Vec<i64>;
+    set_pinned(ids: Vec<i64>, pinned: bool) -> ();
+    set_tags(id: i64, tags: Vec<String>) -> Vec<String>;
+    add_tag(ids: Vec<i64>, tag: String) -> ();
+    not_sure() -> Vec<OwnedPoint>;
+    add_points(person_id: i64, inputs: Vec<PointInput>) -> Vec<DataPoint>;
+    update_point(id: i64, input: PointInput) -> DataPoint;
+    rate_point(id: i64, confidence: Confidence) -> DataPoint;
+    delete_point(id: i64) -> i64;
+    create_note(person_id: i64, body: String) -> Note;
+    update_note(id: i64, body: String) -> Note;
+    delete_note(id: i64) -> Option<i64>;
+    get_graph() -> GraphData;
+    relations() -> Vec<String>;
+    are_connected(a: i64, b: i64) -> bool;
+    add_connection(person_id: i64, input: ConnectionInput) -> Vec<Link>;
+    update_connection(person_id: i64, id: i64, input: ConnectionInput) -> Vec<Link>;
+    delete_connection(id: i64) -> i64;
+    connect_from_note(from: i64, to: i64) -> bool;
+    list_files() -> Vec<FileRow>;
+    file_info(file_id: i64, person_id: Option<i64>) -> FileInfo;
+    update_file_link(person_id: i64, file_id: i64, link: LinkInput) -> ();
+    set_avatar(person_id: i64, file_id: Option<i64>) -> ();
+    set_file_voice(person_id: i64, file_id: i64, voice: bool) -> ();
+    remove_files(person_id: i64, file_ids: Vec<i64>) -> Vec<i64>;
+    search(query: String, limit: i64) -> Vec<SearchHit>;
+    saved_searches() -> Vec<SavedSearch>;
+    save_search(name: String, query: String) -> Vec<SavedSearch>;
+    forget_search(id: i64) -> Vec<SavedSearch>;
+    find_doubles() -> Vec<DoublePair>;
+    not_a_double(a: i64, b: i64) -> ();
+    combine(input: CombineInput) -> ();
+    list_trash() -> Vec<TrashItem>;
+    restore_trash(ids: Vec<i64>) -> ();
+    empty_trash(only: Option<i64>) -> ();
+    get_settings() -> Settings;
+    save_settings(settings: Settings) -> ();
+    add_files_from_paths(person_id: i64, paths: Vec<String>, voice: bool) -> AddFilesResult;
+    convert_to_mp3(person_id: i64, file_id: i64) -> ();
+    read_text_file(sha: String) -> TextPreview;
+    open_file_externally(file_id: i64) -> ();
+    save_file_copy(file_id: i64) -> bool;
+    data_folder() -> ();
+    open_link(url: String) -> ();
+    list_backups() -> Vec<BackupInfo>;
+    create_backup(elsewhere: bool) -> bool;
+    restore_backup(path: Option<String>) -> bool;
+    export_people(format: ExportFormat, ids: Vec<i64>) -> bool;
+    import_people() -> Option<ImportResult>;
+    user_search(run: u32, usernames: Vec<String>) -> usize;
+    stop_user_search() -> ();
 }
 
-// ---------- Dashboard and settings ----------
-
-pub async fn dashboard() -> Result<Dashboard, String> {
-    call("get_dashboard", &NoArgs {}).await
+/// Where a picked or pasted file goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum UploadAs {
+    File,
+    Voice,
+    ProfilePhoto,
 }
 
-pub async fn double_check() -> Result<Vec<DoubleCheckItem>, String> {
-    call("get_double_check", &NoArgs {}).await
-}
-
-pub async fn settings() -> Result<Settings, String> {
-    call("get_settings", &NoArgs {}).await
-}
-
-pub async fn save_settings(settings: &Settings) -> Result<(), String> {
-    #[derive(Serialize)]
-    struct Args<'a> {
-        settings: &'a Settings,
-    }
-    call("save_settings", &Args { settings }).await
-}
-
-// ---------- People ----------
-
-pub async fn list_people() -> Result<Vec<PersonSummary>, String> {
-    call("list_people", &NoArgs {}).await
-}
-
-pub async fn get_person(id: i64) -> Result<Person, String> {
-    call("get_person", &Id { id }).await
-}
-
-#[derive(Serialize)]
-struct WithInput<'a, T> {
-    id: i64,
-    input: &'a T,
-}
-
-pub async fn create_person(input: &PersonInput) -> Result<Person, String> {
-    #[derive(Serialize)]
-    struct Args<'a> {
-        input: &'a PersonInput,
-    }
-    call("create_person", &Args { input }).await
-}
-
-pub async fn update_person(id: i64, input: &PersonInput) -> Result<Person, String> {
-    call("update_person", &WithInput { id, input }).await
-}
-
-pub async fn delete_person(id: i64) -> Result<(), String> {
-    call("delete_person", &Id { id }).await
-}
-
-pub async fn set_pinned(id: i64, pinned: bool) -> Result<(), String> {
-    #[derive(Serialize)]
-    struct Args {
-        id: i64,
-        pinned: bool,
-    }
-    call("set_pinned", &Args { id, pinned }).await
-}
-
-pub async fn set_tags(id: i64, tags: &[String]) -> Result<Vec<String>, String> {
-    #[derive(Serialize)]
-    struct Args<'a> {
-        id: i64,
-        tags: &'a [String],
-    }
-    call("set_tags", &Args { id, tags }).await
-}
-
-pub async fn all_tags() -> Result<Vec<String>, String> {
-    call("all_tags", &NoArgs {}).await
-}
-
-// ---------- Details ----------
-
-pub async fn list_points(person_id: i64) -> Result<Vec<DataPoint>, String> {
-    call("list_points", &PersonId { person_id }).await
-}
-
-pub async fn add_point(person_id: i64, input: &PointInput) -> Result<DataPoint, String> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args<'a> {
-        person_id: i64,
-        input: &'a PointInput,
-    }
-    call("add_point", &Args { person_id, input }).await
-}
-
-pub async fn update_point(id: i64, input: &PointInput) -> Result<DataPoint, String> {
-    call("update_point", &WithInput { id, input }).await
-}
-
-pub async fn delete_point(id: i64) -> Result<(), String> {
-    call("delete_point", &Id { id }).await
-}
-
-// ---------- Notes ----------
-
-pub async fn list_notes(person_id: i64) -> Result<Vec<Note>, String> {
-    call("list_notes", &PersonId { person_id }).await
-}
-
-pub async fn create_note(person_id: i64, body: &str) -> Result<Note, String> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args<'a> {
-        person_id: i64,
-        body: &'a str,
-    }
-    call("create_note", &Args { person_id, body }).await
-}
-
-pub async fn update_note(id: i64, body: &str) -> Result<Note, String> {
-    #[derive(Serialize)]
-    struct Args<'a> {
-        id: i64,
-        body: &'a str,
-    }
-    call("update_note", &Args { id, body }).await
-}
-
-pub async fn delete_note(id: i64) -> Result<(), String> {
-    call("delete_note", &Id { id }).await
-}
-
-// ---------- Files ----------
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FileRef {
-    person_id: i64,
-    file_id: i64,
-}
-
-pub async fn list_person_files(person_id: i64) -> Result<Vec<FileItem>, String> {
-    call("list_person_files", &PersonId { person_id }).await
-}
-
-pub async fn list_files() -> Result<Vec<FileRow>, String> {
-    call("list_files", &NoArgs {}).await
-}
-
-pub async fn file_info(file_id: i64, person_id: Option<i64>) -> Result<FileInfo, String> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args {
-        file_id: i64,
-        person_id: Option<i64>,
-    }
-    call("file_info", &Args { file_id, person_id }).await
-}
-
-pub async fn update_file_link(person_id: i64, file_id: i64, link: &LinkInput) -> Result<(), String> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args<'a> {
-        person_id: i64,
-        file_id: i64,
-        link: &'a LinkInput,
-    }
-    call("update_file_link", &Args { person_id, file_id, link }).await
-}
-
-pub async fn set_avatar(person_id: i64, file_id: Option<i64>) -> Result<(), String> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args {
-        person_id: i64,
-        file_id: Option<i64>,
-    }
-    call("set_avatar", &Args { person_id, file_id }).await
-}
-
-pub async fn remove_file(person_id: i64, file_id: i64) -> Result<(), String> {
-    call("remove_file", &FileRef { person_id, file_id }).await
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct TextPreview {
-    pub text: String,
-    pub cut: bool,
-}
-
-pub async fn read_text_file(sha: &str) -> Result<TextPreview, String> {
-    #[derive(Serialize)]
-    struct Args<'a> {
-        sha: &'a str,
-    }
-    call("read_text_file", &Args { sha }).await
-}
-
-/// `voice` puts the files in Voice messages instead of Files.
-pub async fn add_files_from_paths(person_id: i64, paths: &[String], voice: bool) -> Result<AddFilesResult, String> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args<'a> {
-        person_id: i64,
-        paths: &'a [String],
-        voice: bool,
-    }
-    call("add_files_from_paths", &Args { person_id, paths, voice }).await
-}
-
-// ---------- Connections ----------
-
-#[derive(Serialize)]
-struct Pair {
-    a: i64,
-    b: i64,
-}
-
-pub async fn are_connected(a: i64, b: i64) -> Result<bool, String> {
-    call("are_connected", &Pair { a, b }).await
-}
-
-/// Adds a Not sure connection with "Note" as Where I found it. False if they were already connected.
-pub async fn connect_from_note(from: i64, to: i64) -> Result<bool, String> {
-    #[derive(Serialize)]
-    struct Args {
-        from: i64,
-        to: i64,
-    }
-    call("connect_from_note", &Args { from, to }).await
-}
-
-/// Sends a picked file's bytes as the raw request body, so nothing is converted to JSON.
-pub async fn upload_file(person_id: i64, file: &web_sys::File, voice: bool) -> Result<AddFilesResult, String> {
-    upload(person_id, file, None, false, voice).await
-}
-
-/// Like `upload_file`, but stored under `name`, e.g. for a pasted screenshot that has no real name.
-pub async fn upload_file_named(person_id: i64, file: &web_sys::File, name: &str, voice: bool) -> Result<AddFilesResult, String> {
-    upload(person_id, file, Some(name), false, voice).await
-}
-
-/// Makes an MP3 from a video's or recording's sound; it lands in Voice messages.
-pub async fn convert_to_mp3(person_id: i64, file_id: i64) -> Result<(), String> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args {
-        person_id: i64,
-        file_id: i64,
-    }
-    call("convert_to_mp3", &Args { person_id, file_id }).await
-}
-
-pub async fn set_file_voice(person_id: i64, file_id: i64, voice: bool) -> Result<(), String> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args {
-        person_id: i64,
-        file_id: i64,
-        voice: bool,
-    }
-    call("set_file_voice", &Args { person_id, file_id, voice }).await
-}
-
-/// Adds a photo to the person and makes it their profile photo.
-pub async fn upload_avatar(person_id: i64, file: &web_sys::File) -> Result<AddFilesResult, String> {
-    upload(person_id, file, None, true, false).await
-}
-
-async fn upload(person_id: i64, file: &web_sys::File, name: Option<&str>, as_photo: bool, voice: bool) -> Result<AddFilesResult, String> {
+/// Sends a file's bytes as they are, so nothing is converted to JSON.
+pub async fn upload_file(person_id: i64, file: &web_sys::File, name: &str, to: UploadAs) -> Result<AddFilesResult, String> {
     if !in_app_window() {
         return Err(NOT_IN_APP.into());
     }
     let buffer = wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await.map_err(js_error)?;
-    let bytes = js_sys::Uint8Array::new(&buffer);
     let headers = js_sys::Object::new();
-    let set = |k: &str, v: &str| js_sys::Reflect::set(&headers, &k.into(), &v.into());
-    set("x-person-id", &person_id.to_string()).map_err(js_error)?;
-    set("x-file-name", &String::from(js_sys::encode_uri_component(&name.map_or_else(|| file.name(), str::to_string)))).map_err(js_error)?;
-    if as_photo {
-        set("x-avatar", "1").map_err(js_error)?;
-    }
-    if voice {
-        set("x-voice", "1").map_err(js_error)?;
+    let set = |k: &str, v: &str| js_sys::Reflect::set(&headers, &k.into(), &v.into()).map_err(js_error);
+    set("x-person-id", &person_id.to_string())?;
+    set("x-file-name", &String::from(js_sys::encode_uri_component(name)))?;
+    match to {
+        UploadAs::File => {}
+        UploadAs::Voice => drop(set("x-voice", "1")?),
+        UploadAs::ProfilePhoto => drop(set("x-avatar", "1")?),
     }
     let options = js_sys::Object::new();
     js_sys::Reflect::set(&options, &"headers".into(), &headers).map_err(js_error)?;
-    let out = tauri_invoke_with("upload_file", bytes.into(), options.into()).await.map_err(js_error)?;
+    let out = tauri_invoke_with("upload_file", js_sys::Uint8Array::new(&buffer).into(), options.into()).await.map_err(js_error)?;
     serde_wasm_bindgen::from_value(out).map_err(|e| e.to_string())
-}
-
-pub async fn open_data_folder() -> Result<(), String> {
-    call("data_folder", &NoArgs {}).await
-}
-
-pub async fn open_link(url: &str) -> Result<(), String> {
-    #[derive(Serialize)]
-    struct Args<'a> {
-        url: &'a str,
-    }
-    call("open_link", &Args { url }).await
-}
-
-pub async fn open_file_externally(file_id: i64) -> Result<(), String> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args {
-        file_id: i64,
-    }
-    call("open_file_externally", &Args { file_id }).await
 }
 
 // ---------- kesteral:// URLs ----------
@@ -430,7 +202,7 @@ pub fn on_drag_drop(handler: impl Fn(DragDrop) + 'static) -> impl FnOnce() {
     })
 }
 
-/// Listens for Tauri events by name. The handler gets the event name and its payload.
+/// Listens for the shell's events by name. The handler gets the event name and its payload.
 /// Call the returned function to stop.
 fn listen(events: &[&'static str], handler: impl Fn(&'static str, JsValue) + 'static) -> impl FnOnce() {
     let shared = Rc::new(RefCell::new(Listeners::default()));
@@ -467,23 +239,6 @@ fn listen(events: &[&'static str], handler: impl Fn(&'static str, JsValue) + 'st
 
 // ---------- User search ----------
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UserSearchArgs<'a> {
-    run: u32,
-    usernames: &'a [String],
-}
-
-/// Starts a User search. Results arrive through [`on_user_search`]; this
-/// resolves with how many checks were made once they are all done.
-pub async fn user_search(run: u32, usernames: &[String]) -> Result<usize, String> {
-    call("user_search", &UserSearchArgs { run, usernames }).await
-}
-
-pub async fn stop_user_search() -> Result<(), String> {
-    call("stop_user_search", &NoArgs {}).await
-}
-
 /// Each answer from a User search as it arrives. Call the returned function to stop listening.
 pub fn on_user_search(handler: impl Fn(Hit) + 'static) -> impl FnOnce() {
     listen(&["user-search"], move |_, payload| {
@@ -491,4 +246,31 @@ pub fn on_user_search(handler: impl Fn(Hit) + 'static) -> impl FnOnce() {
             handler(hit)
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// A typo in a command name or argument would only show up at run time, so compare both sides here.
+    #[test]
+    fn every_command_exists_in_the_shell_with_the_same_arguments() {
+        let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let shell = squash(include_str!("../../kesteral-tauri/src/commands.rs"));
+        let registered = include_str!("../../kesteral-tauri/src/main.rs");
+        let mine = include_str!("api.rs");
+        let list = mine.split("\ncommands! {").nth(1).unwrap().split("\n}").next().unwrap();
+        let mut n = 0;
+        for line in list.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let (name, rest) = line.split_once('(').unwrap();
+            assert!(registered.contains(&format!("commands::{name},")), "{name} isn't registered");
+            let start = shell.find(&format!(" {name}(")).unwrap_or_else(|| panic!("{name} doesn't exist"));
+            let theirs = &shell[start..start + shell[start..].find("->").or(shell[start..].find('{')).unwrap()];
+            for arg in rest.split(')').next().unwrap().split(", ").filter(|a| !a.is_empty()) {
+                let arg_name = arg.split(':').next().unwrap();
+                assert!(theirs.contains(&format!("{arg_name}: ")), "{name} has no {arg_name}: {theirs}");
+            }
+            n += 1;
+        }
+        // Everything registered is used, too (upload_file is called on its own).
+        assert_eq!(registered.matches("commands::").count(), n + 1 + registered.matches("commands::clean_up").count() + registered.matches("commands::scheduled_backup").count());
+    }
 }

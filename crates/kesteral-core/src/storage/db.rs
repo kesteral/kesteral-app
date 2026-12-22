@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 
 use crate::{Error, Result};
 
@@ -13,10 +13,11 @@ const UPDATE_BACKUP_PREFIX: &str = "before-update-";
 
 /// Ordered list of migrations. Append only: never edit one that has shipped.
 const MIGRATIONS: &[&str] = &[
-    include_str!("../migrations/0001_init.sql"),
-    include_str!("../migrations/0002_people_files.sql"),
-    include_str!("../migrations/0003_detail_fields.sql"),
-    include_str!("../migrations/0004_voice_messages.sql"),
+    include_str!("../../migrations/0001_init.sql"),
+    include_str!("../../migrations/0002_people_files.sql"),
+    include_str!("../../migrations/0003_detail_fields.sql"),
+    include_str!("../../migrations/0004_voice_messages.sql"),
+    include_str!("../../migrations/0005_recode.sql"),
 ];
 
 /// Opens the database file. Before a newer version changes the database's
@@ -79,13 +80,15 @@ fn configure(conn: &Connection) -> Result<()> {
          PRAGMA synchronous = NORMAL;
          PRAGMA temp_store = MEMORY;
          PRAGMA busy_timeout = 5000;
-         PRAGMA cache_size = -16000;",
+         PRAGMA cache_size = -16000;
+         PRAGMA mmap_size = 268435456;",
     )?;
     Ok(())
 }
 
 /// Folds the write-ahead log back into the database file. Called when the app closes.
 pub fn checkpoint(conn: &Connection) -> Result<()> {
+    conn.execute_batch("PRAGMA optimize;")?;
     conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
     Ok(())
 }
@@ -118,19 +121,29 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Appends an entry to the change log.
-pub fn log_activity(
-    conn: &Connection,
-    action: &str,
-    target_kind: &str,
-    target_id: Option<i64>,
-    summary: &str,
-) -> Result<i64> {
-    conn.execute(
-        "INSERT INTO activity (at, action, target_kind, target_id, summary) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![now_ms(), action, target_kind, target_id, summary],
-    )?;
-    Ok(conn.last_insert_rowid())
+/// Runs `f` so that either all of its changes are saved or none are. Safe to nest.
+pub fn atomic<T>(conn: &Connection, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    if !conn.is_autocommit() {
+        return f(conn);
+    }
+    let tx = conn.unchecked_transaction()?;
+    let out = f(&tx)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+/// Another connection to a database that is already open and up to date.
+pub fn open_again(path: &Path) -> Result<Connection> {
+    let conn = Connection::open(path)?;
+    configure(&conn)?;
+    Ok(conn)
+}
+
+/// A second connection that only reads, so opening a page never waits for a save.
+pub fn open_reader(path: &Path) -> Result<Connection> {
+    let conn = open_again(path)?;
+    conn.pragma_update(None, "query_only", true)?;
+    Ok(conn)
 }
 
 #[cfg(test)]
@@ -295,5 +308,126 @@ mod tests {
             [],
         );
         assert!(orphan.is_err(), "foreign keys are enforced");
+    }
+
+    #[test]
+    fn half_done_changes_are_undone() {
+        let conn = open_in_memory().unwrap();
+        let failed: Result<()> = atomic(&conn, |c| {
+            c.execute("INSERT INTO tag (name) VALUES ('x')", [])?;
+            atomic(c, |c| Ok(c.execute("INSERT INTO tag (name) VALUES ('y')", []).map(|_| ())?))?;
+            Err(Error::invalid("stop"))
+        });
+        assert!(failed.is_err());
+        let left: i64 = conn.query_row("SELECT count(*) FROM tag", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn the_reader_sees_saved_changes_but_cannot_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("kesteral.db");
+        let conn = open(&path, tmp.path()).unwrap();
+        let reader = open_reader(&path).unwrap();
+        conn.execute("INSERT INTO tag (name) VALUES ('x')", []).unwrap();
+        let n: i64 = reader.query_row("SELECT count(*) FROM tag", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        assert!(reader.execute("DELETE FROM tag", []).is_err());
+    }
+
+    #[test]
+    fn the_newest_layout_keeps_old_history_and_hides_passwords_from_search() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        for sql in &MIGRATIONS[..4] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO person (id, name, created_at, updated_at) VALUES (7, 'Ana', 1, 1);
+               INSERT INTO data_point (id, person_id, kind, value, extra, created_at, updated_at)
+                   VALUES (3, 7, 'account', 'ana_r', '{"city":"Oslo","password":"hunter2"}', 1, 1);
+               INSERT INTO activity (at, action, target_kind, target_id, summary) VALUES
+                   (1, 'created', 'person', 7, 'Added Ana'), (2, 'added', 'data_point', 3, 'Added Discord to Ana');"#,
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let mine: i64 = conn.query_row("SELECT count(*) FROM activity WHERE person_id = 7", [], |r| r.get(0)).unwrap();
+        assert_eq!(mine, 2);
+        let hits = |q: &str| -> i64 {
+            conn.query_row("SELECT count(*) FROM data_point_fts WHERE data_point_fts MATCH ?1", [q], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((hits("oslo"), hits("hunter2"), hits("city"), hits("password")), (1, 0, 0, 0));
+        conn.execute("DELETE FROM data_point", []).unwrap();
+        assert_eq!(hits("oslo"), 0);
+    }
+
+    /// Every row of a table as text, with the given columns.
+    fn dump(conn: &Connection, table: &str, columns: &str) -> Vec<String> {
+        let list = columns.split(',').map(|c| format!("quote({c})")).collect::<Vec<_>>().join("||'|'||");
+        let mut stmt = conn.prepare(&format!("SELECT {list} FROM {table} ORDER BY 1")).unwrap();
+        let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    /// Everything the released versions (0.1.x) could save is still there afterwards, unchanged, and can be read.
+    #[test]
+    fn data_from_the_released_versions_is_kept_and_readable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (path, backups) = (tmp.path().join("kesteral.db"), tmp.path().join("backups"));
+        let old = Connection::open(&path).unwrap();
+        configure(&old).unwrap();
+        for sql in &MIGRATIONS[..4] {
+            old.execute_batch(sql).unwrap();
+        }
+        old.pragma_update(None, "user_version", 4).unwrap();
+        old.execute_batch(
+            r#"INSERT INTO person (id, name, aka, summary, is_empty, pinned, avatar_sha, created_at, updated_at) VALUES
+                   (1, 'Ana Ruiz', 'Nita', 'About Ana', 0, 1, 'aa11', 10, 20), (2, 'Bo', NULL, '', 1, 0, NULL, 11, 21);
+               INSERT INTO tag (id, name) VALUES (1, 'Work');
+               INSERT INTO person_tag (person_id, tag_id) VALUES (1, 1);
+               INSERT INTO connection (id, from_person_id, to_person_id, relation, strength, two_way, note, source, confidence, created_at, updated_at)
+                   VALUES (1, 1, 2, 'Friend', 4, 1, 'School', 'Note', 'likely', 12, 22);
+               INSERT INTO note (id, person_id, body, created_at, updated_at) VALUES (1, 1, 'Met [@Bo](#person-2)', 13, 23);
+               INSERT INTO data_point (id, person_id, kind, label, value, extra, source, found_on, confidence, created_at, updated_at) VALUES
+                   (1, 1, 'account', 'Discord', 'ana', '{"user_id":"42","login":"a@example.org","password":"pw"}', 'Site', '2026-01-02', 'confirmed', 14, 24),
+                   (2, 1, 'location', NULL, 'Oslo', '{"city":"Oslo","coords":"59.9, 10.7"}', NULL, NULL, 'likely', 14, 24),
+                   (3, 1, 'custom', 'Damaged', 'still here', 'not json', NULL, NULL, 'unverified', 14, 24);
+               INSERT INTO activity (id, at, action, target_kind, target_id, summary) VALUES (1, 15, 'created', 'person', 1, 'Added Ana Ruiz');"#,
+        )
+        .unwrap();
+        // The columns are read from the old layout itself, so none can be forgotten.
+        let tables: Vec<(String, String)> = {
+            let mut stmt = old
+                .prepare(
+                    "SELECT m.name, (SELECT group_concat(name) FROM pragma_table_info(m.name)) FROM sqlite_master m
+                     WHERE m.type = 'table' AND m.name NOT LIKE '%fts%' AND m.name NOT LIKE 'sqlite%'",
+                )
+                .unwrap();
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            rows.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert!(tables.len() >= 9);
+        let before: Vec<_> = tables.iter().map(|(t, c)| dump(&old, t, c)).collect();
+        drop(old);
+
+        let conn = open(&path, &backups).unwrap();
+        let after: Vec<_> = tables.iter().map(|(t, c)| dump(&conn, t, c)).collect();
+        assert_eq!(before, after);
+
+        let ana = crate::dashboard::profile(&conn, 1).unwrap();
+        assert_eq!((ana.person.name.as_str(), ana.person.tags.len(), ana.notes.len(), ana.points.len()), ("Ana Ruiz", 1, 1, 3));
+        assert_eq!((ana.connections[0].other_name.as_str(), ana.connections[0].strength), ("Bo", 4));
+        assert_eq!(ana.points.iter().find(|p| p.id == 1).unwrap().extra["password"], "pw");
+        assert_eq!(crate::dashboard::map_pins(&conn).unwrap().len(), 1);
+        assert_eq!(crate::people::list(&conn).unwrap().len(), 2);
+        assert_eq!(crate::activity::for_person(&conn, 1).unwrap().len(), 1);
+        assert!(!crate::search::search(&conn, "nita", 9).unwrap().is_empty());
+        assert!(!crate::search::search(&conn, "still here", 9).unwrap().is_empty());
+
+        // Opening it again changes nothing and makes no second copy.
+        drop(conn);
+        drop(open(&path, &backups).unwrap());
+        assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 1);
     }
 }

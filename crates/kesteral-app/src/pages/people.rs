@@ -1,298 +1,276 @@
-//! People list and the Add person dialog.
+//! People: a list or cards, filtered and sorted, with actions for several people at once.
 
-use kesteral_core::models::{PersonInput, PersonSummary};
-use kesteral_core::time;
+use std::collections::BTreeSet;
+
+use kesteral_core::models::{count, ExportFormat, PeopleView, PersonInput, PersonSummary};
+use kesteral_core::{fuzzy, time};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use leptos_router::hooks::{use_navigate, use_query_map};
-use leptos_router::NavigateOptions;
 
-use crate::api;
+use super::dashboard::contents;
+use super::PageHead;
+use crate::app::{load, show, use_app};
 use crate::icons::{Icon, IconName};
-use crate::ui::{opt, use_toasts, Empty, ErrorNote, Loading, Modal, PersonAvatar};
+use crate::prefs::use_prefs;
+use crate::ui::{opt, ConfirmDialog, Empty, Field, FilterBox, IconButton, Modal, PersonAvatar, VirtualList};
+use crate::{api, dom};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sort {
     Name,
     Changed,
+    Connected,
+    Fullest,
 }
 
-/// Matches name, nickname or tag, ignoring case.
-fn matches(p: &PersonSummary, needle: &str) -> bool {
-    needle.is_empty()
-        || p.name.to_lowercase().contains(needle)
-        || p.aka.as_deref().is_some_and(|a| a.to_lowercase().contains(needle))
-        || p.tags.iter().any(|t| t.to_lowercase().contains(needle))
+const SORTS: [(Sort, &str); 4] =
+    [(Sort::Name, "Name"), (Sort::Changed, "Last changed"), (Sort::Connected, "Most connections"), (Sort::Fullest, "Most details")];
+
+/// The people to show, in order. Typing ranks by match; otherwise the chosen order applies.
+fn arrange(all: &[PersonSummary], q: &str, tag: Option<&str>, sort: Sort) -> Vec<PersonSummary> {
+    let mut list: Vec<PersonSummary> = all.iter().filter(|p| tag.is_none_or(|t| p.tags.iter().any(|x| x == t))).cloned().collect();
+    if !q.trim().is_empty() {
+        return fuzzy::rank(q, list, |p| {
+            std::iter::once(p.name.as_str()).chain(p.aka.as_deref()).chain(p.tags.iter().map(String::as_str)).collect()
+        });
+    }
+    match sort {
+        // Already sorted by name.
+        Sort::Name => {}
+        Sort::Changed => list.sort_by_key(|p| std::cmp::Reverse(p.updated_at)),
+        Sort::Connected => list.sort_by_key(|p| std::cmp::Reverse(p.connections)),
+        Sort::Fullest => list.sort_by_key(|p| std::cmp::Reverse(p.details)),
+    }
+    list
 }
 
 #[component]
 pub fn People() -> impl IntoView {
-    let toasts = use_toasts();
-    let navigate = use_navigate();
+    let prefs = use_prefs();
     let query = use_query_map();
-
-    let data = RwSignal::new(None::<Result<Vec<PersonSummary>, String>>);
-    let load = move || spawn_local(async move { data.set(Some(api::list_people().await)) });
-    load();
-
-    let adding = RwSignal::new(false);
-    Effect::new(move |_| {
-        if query.read().get("new").is_some() {
-            adding.set(true);
-        }
-    });
-    let filter = RwSignal::new(String::new());
-    // The top bar search lands here as `?q=`.
-    Effect::new(move |_| {
-        if let Some(q) = query.read().get("q") {
-            filter.set(q);
-        }
-    });
-    let tag = RwSignal::new(String::new());
+    let navigate = use_navigate();
+    let people = load(api::list_people);
+    let filter = RwSignal::new(query.with_untracked(|q| q.get("q")).unwrap_or_default());
+    let tag = RwSignal::new(None::<String>);
     let sort = RwSignal::new(Sort::Name);
+    let picked = RwSignal::new(BTreeSet::<i64>::new());
+    let adding = move || query.with(|q| q.get("new").is_some());
+    let first_name = move || query.with_untracked(|q| q.get("name")).unwrap_or_default();
+    let close_add = Callback::new(move |()| navigate("/people", leptos_router::NavigateOptions { replace: true, ..Default::default() }));
+    let cards = move || prefs.with(|s| s.people_view == PeopleView::Cards);
 
-    let all = move || data.with(|d| d.as_ref().and_then(|r| r.as_ref().ok()).cloned()).unwrap_or_default();
-    let all_tags = Memo::new(move |_| {
-        let mut tags: Vec<String> = all().into_iter().flat_map(|p| p.tags).collect();
-        tags.sort_by_key(|t| t.to_lowercase());
-        tags.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-        tags
+    let all = Memo::new(move |_| people.get().and_then(Result::ok).unwrap_or_default());
+    let shown = Memo::new(move |_| all.with(|a| arrange(a, &filter.read(), tag.read().as_deref(), sort.get())));
+    let tags = Memo::new(move |_| {
+        let mut n = std::collections::BTreeMap::<String, usize>::new();
+        all.with(|a| a.iter().flat_map(|p| p.tags.iter()).for_each(|t| *n.entry(t.clone()).or_default() += 1));
+        n.into_iter().collect::<Vec<_>>()
     });
-    let shown = Memo::new(move |_| {
-        let needle = filter.get().trim().to_lowercase();
-        let tag = tag.get();
-        let mut list: Vec<PersonSummary> = all()
-            .into_iter()
-            .filter(|p| matches(p, &needle))
-            .filter(|p| tag.is_empty() || p.tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)))
-            .collect();
-        if sort.get() == Sort::Changed {
-            list.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
-        }
-        list
-    });
-
-    let toggle_pin = move |id: i64, pinned: bool| {
-        spawn_local(async move {
-            match api::set_pinned(id, pinned).await {
-                Ok(()) => data.update(|d| {
-                    if let Some(Ok(list)) = d {
-                        if let Some(p) = list.iter_mut().find(|p| p.id == id) {
-                            p.pinned = pinned;
-                        }
-                    }
-                }),
-                Err(e) => toasts.error(e),
-            }
-        });
-    };
-
-    let close_add = {
-        let navigate = navigate.clone();
-        move || {
-            adding.set(false);
-            navigate("/people", NavigateOptions { replace: true, ..Default::default() });
-        }
-    };
 
     view! {
-        <div class="page-head">
-            <h1 class="page-title">"People"</h1>
-            <div class="page-actions">
-                <button class="btn primary" on:click=move |_| adding.set(true)>
-                    <Icon name=IconName::Plus small=true />
-                    "Add person"
-                </button>
-            </div>
-        </div>
-        {move || data.with(|d| match d {
-            Some(Err(e)) => Some(view! { <ErrorNote text=e.clone() /> }),
-            _ => None,
-        })}
-        <div class="toolbar">
-            <label class="field-inline grow">
-                <Icon name=IconName::Search small=true />
-                <input
-                    class="bare"
-                    type="text"
-                    placeholder="Filter by name, nickname or tag"
-                    aria-label="Filter people"
-                    prop:value=move || filter.get()
-                    on:input=move |e| filter.set(event_target_value(&e))
-                />
+        <PageHead title="People">
+            <FilterBox value=filter hint="Filter by name or tag" />
+            <label class="select">
+                <span class="visually-hidden">"Sort by"</span>
+                <select on:change=move |e| { if let Ok(i) = event_target_value(&e).parse::<usize>() { sort.set(SORTS[i].0) } }>
+                    {SORTS.iter().enumerate().map(|(i, s)| view! { <option value=i.to_string()>{s.1}</option> }).collect_view()}
+                </select>
+                <Icon name=IconName::Chevron small=true />
             </label>
-            <select class="select" aria-label="Tag" on:change=move |e| tag.set(event_target_value(&e))>
-                <option value="" selected=move || tag.with(String::is_empty)>"All tags"</option>
-                {move || all_tags.get().into_iter().map(|t| {
-                    let sel = t.clone();
-                    view! { <option value=t.clone() selected=move || tag.get() == sel>{t.clone()}</option> }
+            <div class="btn-pair">
+                <IconButton icon=IconName::List label="Show as a list" pressed=Signal::derive(move || !cards()) on_click=move || prefs.update(|s| s.people_view = PeopleView::List) />
+                <IconButton icon=IconName::Grid label="Show as cards" pressed=Signal::derive(cards) on_click=move || prefs.update(|s| s.people_view = PeopleView::Cards) />
+            </div>
+            <a class="btn primary" href="/people?new=1"><Icon name=IconName::Plus small=true />"Add person"</a>
+        </PageHead>
+        <Show when=move || !tags.with(Vec::is_empty)>
+            <div class="chips" role="group" aria-label="Filter by tag">
+                {move || tags.get().into_iter().map(|(t, n)| {
+                    let (a, b) = (t.clone(), t.clone());
+                    view! {
+                        <button class="tag" aria-pressed=move || (tag.read().as_deref() == Some(a.as_str())).to_string() on:click=move |_| {
+                            tag.update(|x| *x = if x.as_deref() == Some(b.as_str()) { None } else { Some(b.clone()) });
+                        }>{t}<span class="n">{n}</span></button>
+                    }
                 }).collect_view()}
-            </select>
-            <select
-                class="select"
-                aria-label="Sort"
-                on:change=move |e| sort.set(if event_target_value(&e) == "changed" { Sort::Changed } else { Sort::Name })
-            >
-                <option value="name">"Sort by name"</option>
-                <option value="changed">"Recently changed"</option>
-            </select>
-        </div>
-        <section class="panel">
-            {move || {
-                if data.with(Option::is_none) {
-                    return view! { <Loading rows=6 /> }.into_any();
-                }
-                let list = shown.get();
-                if list.is_empty() {
-                    let text = if all().is_empty() {
-                        "No people yet. Choose Add person to start a profile."
+            </div>
+        </Show>
+        {show(people, move |list: Vec<PersonSummary>| {
+            if list.is_empty() {
+                return view! {
+                    <section class="panel">
+                        <Empty icon=IconName::People text="No one here yet. Add the first person you're researching.">
+                            <a class="btn primary" href="/people?new=1"><Icon name=IconName::Plus small=true />"Add person"</a>
+                        </Empty>
+                    </section>
+                }.into_any();
+            }
+            view! {
+                <Show when=move || !shown.with(Vec::is_empty) fallback=|| view! {
+                    <section class="panel"><Empty icon=IconName::Search text="No one matches. Try another name or clear the tag." /></section>
+                }>
+                    {move || if cards() {
+                        view! { <VirtualList items=shown height=176.0 min_width=210.0 render=move |p| view! { <Card p=p picked=picked /> } /> }.into_any()
                     } else {
-                        "Nobody matches. Try a different name or tag."
-                    };
-                    return view! { <Empty icon=IconName::People text=text /> }.into_any();
-                }
-                let now = js_sys::Date::now() as i64;
-                view! {
-                    <div class="table">
-                        <div class="thead">
-                            <span>"Name"</span>
-                            <span>"Tags"</span>
-                            <span class="num">"Details"</span>
-                            <span class="num">"Files"</span>
-                            <span>"Changed"</span>
-                            <span></span>
-                        </div>
-                        {list.into_iter().map(|p| view! { <PersonRow p=p now=now on_pin=toggle_pin /> }).collect_view()}
-                    </div>
-                }.into_any()
-            }}
-        </section>
-        <Show when=move || adding.get()>
-            <AddPersonDialog on_close=close_add.clone() />
+                        view! {
+                            <section class="panel">
+                                <VirtualList items=shown height=53.0 render=move |p| view! { <Line p=p picked=picked /> } />
+                            </section>
+                        }.into_any()
+                    }}
+                </Show>
+            }.into_any()
+        })}
+        <Show when=move || !picked.with(BTreeSet::is_empty)>
+            <Several picked=picked shown=shown />
+        </Show>
+        <Show when=adding>
+            <AddPerson name=first_name() everyone=all on_close=close_add />
         </Show>
     }
 }
 
 #[component]
-fn PersonRow(p: PersonSummary, now: i64, on_pin: impl Fn(i64, bool) + Copy + Send + Sync + 'static) -> impl IntoView {
-    let navigate = use_navigate();
-    let href = format!("/people/{}", p.id);
-    let open = {
-        let href = href.clone();
-        move || navigate(&href, Default::default())
-    };
-    let open_key = open.clone();
-    let id = p.id;
-    let pinned = p.pinned;
-    let sub = if p.is_empty { Some("Empty profile".to_string()) } else { p.aka.clone() };
-    let pin_tip = if pinned { "Unpin" } else { "Pin" };
+fn Pick(id: i64, name: String, picked: RwSignal<BTreeSet<i64>>) -> impl IntoView {
     view! {
-        <div
-            class="trow"
-            role="link"
-            tabindex="0"
-            on:click=move |_| open()
-            on:keydown=move |e| if e.key() == "Enter" { open_key() }
-        >
-            <span class="cell-person">
-                <PersonAvatar name=p.name.clone() photo=p.avatar_sha.clone() />
+        <label class="pick">
+            <input type="checkbox" aria-label=format!("Select {name}") prop:checked=move || picked.with(|p| p.contains(&id))
+                on:change=move |_| picked.update(|p| if !p.remove(&id) { p.insert(id); }) />
+        </label>
+    }
+}
+
+#[component]
+fn Line(p: PersonSummary, picked: RwSignal<BTreeSet<i64>>) -> impl IntoView {
+    let id = p.id;
+    let facts = contents(&p);
+    view! {
+        <div class="row person" class:picked=move || picked.with(|s| s.contains(&id))>
+            <Pick id=id name=p.name.clone() picked=picked />
+            <a class="person-link" href=format!("/people/{id}")>
+                <PersonAvatar name=p.name.clone() photo=p.avatar_sha />
                 <span class="row-main">
-                    <div class="row-title">{p.name.clone()}</div>
-                    {sub.map(|s| view! { <div class="row-sub">{s}</div> })}
+                    <span class="row-title">{p.name}{p.pinned.then(|| view! { <Icon name=IconName::Pin small=true /> })}</span>
+                    {p.aka.map(|a| view! { <span class="row-sub">{a}</span> })}
                 </span>
-            </span>
-            <span class="cell-tags">
-                {p.tags.into_iter().map(|t| view! { <span class="tag">{t}</span> }).collect_view()}
-            </span>
-            <span class="num muted">{p.details}</span>
-            <span class="num muted">{p.files}</span>
-            <span class="muted small">{time::relative(now, p.updated_at)}</span>
-            <span class="cell-end">
-                <button
-                    class="btn icon-only pin"
-                    class:on=pinned
-                    aria-label=pin_tip
-                    data-tip=pin_tip
-                    on:click=move |e| {
-                        e.stop_propagation();
-                        on_pin(id, !pinned);
-                    }
-                >
-                    <Icon name=IconName::Pin small=true />
-                </button>
-            </span>
+                <span class="tags">{p.tags.into_iter().take(3).map(|t| view! { <span class="tag">{t}</span> }).collect_view()}</span>
+                <span class="person-facts">{facts}</span>
+                <span class="person-when">{time::relative(dom::now_ms(), p.updated_at)}</span>
+            </a>
         </div>
     }
 }
 
 #[component]
-pub fn AddPersonDialog(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
-    let toasts = use_toasts();
-    let navigate = use_navigate();
-    let name = RwSignal::new(String::new());
-    let aka = RwSignal::new(String::new());
-    let busy = RwSignal::new(false);
-    let submit = move |e: leptos::ev::SubmitEvent| {
-        e.prevent_default();
-        if busy.get_untracked() || name.with_untracked(|n| n.trim().is_empty()) {
-            return;
-        }
-        busy.set(true);
-        let input = PersonInput {
-            name: name.get_untracked(),
-            aka: opt(aka.get_untracked()),
-            summary: String::new(),
-        };
-        let navigate = navigate.clone();
-        spawn_local(async move {
-            match api::create_person(&input).await {
-                Ok(p) => {
-                    toasts.show(format!("Added {}", p.name));
-                    navigate(&format!("/people/{}", p.id), Default::default());
-                }
-                Err(e) => {
-                    toasts.error(e);
-                    busy.set(false);
-                }
-            }
-        });
+fn Card(p: PersonSummary, picked: RwSignal<BTreeSet<i64>>) -> impl IntoView {
+    let id = p.id;
+    let facts = contents(&p);
+    view! {
+        <div class="card" class:picked=move || picked.with(|s| s.contains(&id))>
+            <Pick id=id name=p.name.clone() picked=picked />
+            <a href=format!("/people/{id}")>
+                <PersonAvatar name=p.name.clone() photo=p.avatar_sha size="lg" />
+                <span class="row-title">{p.name}{p.pinned.then(|| view! { <Icon name=IconName::Pin small=true /> })}</span>
+                <span class="row-sub">{facts}</span>
+                <span class="tags">{p.tags.into_iter().take(2).map(|t| view! { <span class="tag">{t}</span> }).collect_view()}</span>
+            </a>
+        </div>
+    }
+}
+
+/// The bar for acting on everyone selected.
+#[component]
+fn Several(picked: RwSignal<BTreeSet<i64>>, shown: Memo<Vec<PersonSummary>>) -> impl IntoView {
+    let app = use_app();
+    let tag = RwSignal::new(String::new());
+    let deleting = RwSignal::new(false);
+    let ids = move || picked.with_untracked(|p| p.iter().copied().collect::<Vec<i64>>());
+    let people = move || count(picked.with(BTreeSet::len) as i64, "person", "people");
+    let done = move |text: String| {
+        app.say(text);
+        picked.set(BTreeSet::new());
+        app.refresh();
     };
     view! {
-        <Modal title="Add person".to_string() on_close=on_close>
-            <form on:submit=submit>
+        <div class="several" role="toolbar" aria-label="Selected people">
+            <strong>{move || format!("{} selected", people())}</strong>
+            <button class="link-btn" on:click=move |_| picked.set(shown.with_untracked(|s| s.iter().map(|p| p.id).collect()))>"Select all shown"</button>
+            <span class="spacer"></span>
+            <form on:submit=move |e| {
+                e.prevent_default();
+                let t = tag.get_untracked();
+                let text = format!("Tagged {}", people());
+                app.run(api::add_tag(ids(), t), move |()| done(text));
+            }>
+                <input class="input" type="text" placeholder="Tag to add" aria-label="Tag to add" prop:value=move || tag.get() on:input=move |e| tag.set(event_target_value(&e)) />
+                <button class="btn"><Icon name=IconName::Tag small=true />"Add tag"</button>
+            </form>
+            <button class="btn" on:click=move |_| { let text = format!("Pinned {}", people()); app.run(api::set_pinned(ids(), true), move |()| done(text)) }>
+                <Icon name=IconName::Pin small=true />"Pin"
+            </button>
+            <button class="btn" on:click=move |_| app.run(api::export_people(ExportFormat::Csv, ids()), move |saved| if saved { app.say("Exported") })>
+                <Icon name=IconName::Save small=true />"Export"
+            </button>
+            <button class="btn" on:click=move |_| deleting.set(true)><Icon name=IconName::Trash small=true />"Delete"</button>
+            <IconButton icon=IconName::Close label="Clear selection" on_click=move || picked.set(BTreeSet::new()) side="end" />
+        </div>
+        <Show when=move || deleting.get()>
+            <ConfirmDialog
+                title=format!("Delete {}?", people())
+                text="Their details, notes, files and connections go too. You can get them back from Recently deleted for 30 days."
+                confirm="Delete"
+                on_cancel=move || deleting.set(false)
+                on_confirm=move || {
+                    deleting.set(false);
+                    let text = format!("Deleted {}", people());
+                    app.run(api::delete_people(ids()), move |trash| {
+                        app.deleted(text, trash);
+                        picked.set(BTreeSet::new());
+                        app.refresh();
+                    });
+                }
+            />
+        </Show>
+    }
+}
+
+/// Adds someone, and points out if they might be here already.
+#[component]
+fn AddPerson(name: String, everyone: Memo<Vec<PersonSummary>>, on_close: Callback<()>) -> impl IntoView {
+    let app = use_app();
+    let navigate = use_navigate();
+    let name = RwSignal::new(name);
+    let aka = RwSignal::new(String::new());
+    let summary = RwSignal::new(String::new());
+    let alike = move || {
+        let q = fuzzy::norm(&name.read());
+        everyone.with(|e| e.iter().find(|p| q.len() >= 3 && fuzzy::norm(&p.name) == q).cloned())
+    };
+    view! {
+        <Modal title="Add person" on_close=on_close>
+            <form on:submit=move |e| {
+                e.prevent_default();
+                let navigate = navigate.clone();
+                let input = PersonInput { name: name.get_untracked(), aka: opt(aka.get_untracked()), summary: summary.get_untracked() };
+                app.run(api::create_person(input), move |p| navigate(&format!("/people/{}", p.id), leptos_router::NavigateOptions { replace: true, ..Default::default() }));
+            }>
                 <div class="modal-body form">
+                    <Field label="Name".to_string() value=name focus=true />
+                    {move || alike().map(|p| view! {
+                        <a class="notice" href=format!("/people/{}", p.id)>
+                            <PersonAvatar name=p.name.clone() photo=p.avatar_sha size="xs" />
+                            {format!("{} is already here. Open their profile?", p.name)}
+                        </a>
+                    })}
+                    <Field label="Also known as".to_string() value=aka hint="Nicknames, other spellings".to_string() />
                     <label class="field">
-                        <span class="field-label">"Name"</span>
-                        <input
-                            class="input"
-                            type="text"
-                            autofocus
-                            required
-                            placeholder="Full name or best guess"
-                            prop:value=move || name.get()
-                            on:input=move |e| name.set(event_target_value(&e))
-                        />
-                    </label>
-                    <label class="field">
-                        <span class="field-label">"Also known as"</span>
-                        <input
-                            class="input"
-                            type="text"
-                            placeholder="Nicknames, other spellings"
-                            prop:value=move || aka.get()
-                            on:input=move |e| aka.set(event_target_value(&e))
-                        />
+                        <span class="field-label">"Summary"</span>
+                        <textarea class="input" rows="3" placeholder="Who they are, in a few lines" prop:value=move || summary.get() on:input=move |e| summary.set(event_target_value(&e))></textarea>
                     </label>
                 </div>
                 <footer class="modal-foot">
                     <button type="button" class="btn" on:click=move |_| on_close.run(())>"Cancel"</button>
-                    <button
-                        type="submit"
-                        class="btn primary"
-                        disabled=move || busy.get() || name.with(|n| n.trim().is_empty())
-                    >
-                        "Add person"
-                    </button>
+                    <button class="btn primary" disabled=move || name.read().trim().is_empty()>"Add person"</button>
                 </footer>
             </form>
         </Modal>
@@ -303,28 +281,22 @@ pub fn AddPersonDialog(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
 mod tests {
     use super::*;
 
-    fn person(name: &str, aka: Option<&str>, tags: &[&str]) -> PersonSummary {
-        PersonSummary {
-            id: 1,
-            name: name.into(),
-            aka: aka.map(Into::into),
-            is_empty: false,
-            pinned: false,
-            avatar_sha: None,
-            tags: tags.iter().map(|t| t.to_string()).collect(),
-            details: 0,
-            files: 0,
-            updated_at: 0,
-        }
-    }
-
     #[test]
-    fn filter_matches_name_nickname_and_tags() {
-        let p = person("Mara Lind", Some("ml_88"), &["Oslo"]);
-        assert!(matches(&p, ""));
-        assert!(matches(&p, "lind"));
-        assert!(matches(&p, "ml_"));
-        assert!(matches(&p, "oslo"));
-        assert!(!matches(&p, "bergen"));
+    fn filters_and_sorts() {
+        let p = |id, name: &str, tags: &[&str], connections| PersonSummary {
+            id,
+            name: name.into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            connections,
+            updated_at: 10 - id,
+            ..Default::default()
+        };
+        let all = [p(1, "Ana", &["oslo"], 1), p(2, "Bo", &[], 5), p(3, "Cy", &["oslo"], 9)];
+        let ids = |q: &str, tag, sort| arrange(&all, q, tag, sort).iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(ids("", None, Sort::Name), [1, 2, 3]);
+        assert_eq!(ids("", None, Sort::Connected), [3, 2, 1]);
+        assert_eq!(ids("", Some("oslo"), Sort::Changed), [1, 3]);
+        assert_eq!(ids("bo", None, Sort::Name), [2]);
+        assert_eq!(ids("oslo", None, Sort::Name), [1, 3], "tags count too");
     }
 }

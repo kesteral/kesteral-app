@@ -1,138 +1,89 @@
-//! Files page: every stored file across all people.
+//! Files: everything stored, across all people.
 
-use kesteral_core::models::{format_size, FileItem, FileKind, FileRow};
+use kesteral_core::fuzzy;
+use kesteral_core::models::{format_size, FileKind, FileRow};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
+use super::PageHead;
 use crate::api;
-use crate::icons::{Icon, IconName};
-use crate::ui::{Empty, ErrorNote, Loading};
+use crate::app::{load, show};
+use crate::icons::IconName;
+use crate::ui::{Choice, Empty, FilterBox, VirtualList};
 use crate::viewer::{FileThumb, Viewer};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Filter {
-    All,
-    Photos,
-    Audio,
-    Video,
-    Documents,
-}
+const KINDS: [(Option<FileKind>, &str); 7] = [
+    (None, "All"),
+    (Some(FileKind::Image), "Photos"),
+    (Some(FileKind::Pdf), "PDF"),
+    (Some(FileKind::Text), "Text"),
+    (Some(FileKind::Audio), "Audio"),
+    (Some(FileKind::Video), "Video"),
+    (Some(FileKind::Other), "Other"),
+];
 
-impl Filter {
-    fn keeps(self, f: &FileItem) -> bool {
-        match self {
-            Filter::All => true,
-            Filter::Photos => f.kind() == FileKind::Image,
-            Filter::Audio => f.kind() == FileKind::Audio,
-            Filter::Video => f.kind() == FileKind::Video,
-            Filter::Documents => !matches!(f.kind(), FileKind::Image | FileKind::Audio | FileKind::Video),
-        }
+fn pick(all: &[FileRow], q: &str, kind: Option<FileKind>) -> Vec<FileRow> {
+    let list: Vec<FileRow> = all.iter().filter(|r| kind.is_none_or(|k| r.file.kind() == k)).cloned().collect();
+    if q.trim().is_empty() {
+        return list;
     }
-}
-
-fn matches(row: &FileRow, needle: &str) -> bool {
-    needle.is_empty()
-        || row.file.original_name.to_lowercase().contains(needle)
-        || row.people.iter().any(|p| p.name.to_lowercase().contains(needle))
+    fuzzy::rank(q, list, |r| std::iter::once(r.file.original_name.as_str()).chain(r.people.iter().map(|p| p.name.as_str())).collect())
 }
 
 #[component]
 pub fn Files() -> impl IntoView {
-    let data = RwSignal::new(None::<Result<Vec<FileRow>, String>>);
-    spawn_local(async move { data.set(Some(api::list_files().await)) });
-
-    let text = RwSignal::new(String::new());
-    let filter = RwSignal::new(Filter::All);
+    let data = load(api::list_files);
+    let filter = RwSignal::new(String::new());
+    let kind = RwSignal::new(None::<FileKind>);
     let viewing = RwSignal::new(None::<usize>);
-
-    let all = move || data.with(|d| d.as_ref().and_then(|r| r.as_ref().ok()).cloned()).unwrap_or_default();
-    let shown = Memo::new(move |_| {
-        let needle = text.get().trim().to_lowercase();
-        let f = filter.get();
-        all().into_iter().filter(|r| f.keeps(&r.file) && matches(r, &needle)).collect::<Vec<_>>()
-    });
-
+    let all = Memo::new(move |_| data.get().and_then(Result::ok).unwrap_or_default());
+    let shown = Memo::new(move |_| all.with(|a| pick(a, &filter.read(), kind.get())));
+    let open = move |id: i64| viewing.set(shown.with_untracked(|s| s.iter().position(|r| r.file.id == id)));
+    let total = move || all.with(|a| format_size(a.iter().map(|r| r.file.size).sum()));
     view! {
-        <div class="page-head">
-            <h1 class="page-title">"Files"</h1>
-        </div>
-        {move || data.with(|d| match d {
-            Some(Err(e)) => Some(view! { <ErrorNote text=e.clone() /> }),
-            _ => None,
-        })}
+        <PageHead title="Files">
+            <span class="muted">{total}</span>
+            <FilterBox value=filter hint="Filter by file or person" />
+        </PageHead>
         <div class="toolbar">
-            <label class="field-inline grow">
-                <Icon name=IconName::Search small=true />
-                <input
-                    class="bare"
-                    type="text"
-                    placeholder="Filter by file name or person"
-                    aria-label="Filter files"
-                    prop:value=move || text.get()
-                    on:input=move |e| text.set(event_target_value(&e))
-                />
-            </label>
-            <div class="seg" role="radiogroup" aria-label="Show">
-                {[(Filter::All, "All"), (Filter::Photos, "Photos"), (Filter::Audio, "Audio"), (Filter::Video, "Videos"), (Filter::Documents, "Documents")]
-                    .into_iter()
-                    .map(|(f, label)| view! {
-                        <button
-                            type="button"
-                            role="radio"
-                            class="seg-item"
-                            aria-checked=move || (filter.get() == f).to_string()
-                            on:click=move |_| filter.set(f)
-                        >
-                            {label}
-                        </button>
-                    })
-                    .collect_view()}
-            </div>
+            <Choice label="Kind of file" options={KINDS.iter().map(|k| (k.0, k.1.to_string())).collect::<Vec<_>>()} value=kind on_pick=move |k| kind.set(k) />
         </div>
-        <section class="panel">
-            {move || {
-                if data.with(Option::is_none) {
-                    return view! { <Loading rows=4 /> }.into_any();
-                }
-                let rows = shown.get();
-                if rows.is_empty() {
-                    let msg = if all().is_empty() {
-                        "No files yet. Open someone's profile and drop photos or documents onto the window."
-                    } else {
-                        "No files match. Try another name."
-                    };
-                    return view! { <Empty icon=IconName::File text=msg /> }.into_any();
-                }
-                view! {
-                    <div class="file-grid wide">
-                        {rows.into_iter().enumerate().map(|(i, row)| {
-                            let name = row.file.original_name.clone();
-                            let meta = format_size(row.file.size);
-                            view! {
-                                <div class="tile static">
-                                    <button class="tile-thumb" aria-label=format!("Open {name}") on:click=move |_| viewing.set(Some(i))>
-                                        <FileThumb file=row.file.clone() />
-                                    </button>
-                                    <span class="tile-name" title=name.clone()>{name.clone()}</span>
-                                    <span class="tile-meta">{meta}</span>
-                                    <span class="tile-people">
-                                        {row.people.into_iter().map(|p| view! {
-                                            <a class="tag link" href=format!("/people/{}", p.id)>{p.name}</a>
-                                        }).collect_view()}
-                                    </span>
-                                </div>
-                            }
-                        }).collect_view()}
-                    </div>
-                }.into_any()
-            }}
-        </section>
-        {move || viewing.get().map(|start| view! {
-            <Viewer
-                items=shown.get_untracked().into_iter().map(|r| r.file).collect()
-                start=start
-                on_close=move || viewing.set(None)
-            />
+        {show(data, move |list: Vec<FileRow>| {
+            if list.is_empty() {
+                return view! {
+                    <section class="panel"><Empty icon=IconName::Folder text="No files yet. Open someone's profile and drop files on it." /></section>
+                }.into_any();
+            }
+            view! {
+                <Show when=move || !shown.with(Vec::is_empty) fallback=|| view! {
+                    <section class="panel"><Empty icon=IconName::Search text="Nothing matches. Try another name or kind." /></section>
+                }>
+                    <VirtualList items=shown height=196.0 min_width=168.0 render=move |r: FileRow| {
+                        let id = r.file.id;
+                        let name = r.file.original_name.clone();
+                        let more = r.people.len().saturating_sub(1);
+                        view! {
+                            <div class="tile">
+                                <button class="tile-open" title=name.clone() aria-label=format!("Open {name}") on:click=move |_| open(id)>
+                                    <span class="tile-thumb"><FileThumb file=r.file /></span>
+                                    <span class="tile-name">{name.clone()}</span>
+                                </button>
+                                {match r.people.into_iter().next() {
+                                    Some(p) => view! {
+                                        <a class="tile-sub" href=format!("/people/{}?tab=files&at={id}", p.id)>
+                                            {if more > 0 { format!("{} and {more} more", p.name) } else { p.name }}
+                                        </a>
+                                    }.into_any(),
+                                    None => view! { <span class="tile-sub">"Not on a profile"</span> }.into_any(),
+                                }}
+                            </div>
+                        }
+                    } />
+                </Show>
+            }.into_any()
+        })}
+        {move || viewing.get().map(|i| {
+            let files = shown.with_untracked(|s| s.iter().map(|r| r.file.clone()).collect());
+            view! { <Viewer items=files start=i on_close=move || viewing.set(None) /> }
         })}
     }
 }

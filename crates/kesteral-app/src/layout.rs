@@ -4,70 +4,65 @@ use std::collections::HashSet;
 
 use kesteral_core::models::Theme;
 use leptos::ev;
-use leptos::html;
 use leptos::prelude::*;
-use leptos_router::hooks::{use_location, use_navigate};
+use leptos_router::hooks::use_location;
 
+use crate::app::{use_app, ToastHost};
+use crate::dom;
 use crate::icons::{Icon, IconName, Logo};
 use crate::nav::{Page, GROUPS};
+use crate::palette::Palette;
 use crate::prefs::use_prefs;
-use crate::ui::{use_crumb, ToastHost};
+use crate::ui::{IconButton, Switch};
 
 #[component]
 pub fn Shell(children: Children) -> impl IntoView {
+    let app = use_app();
     let prefs = use_prefs();
-    let search = NodeRef::<html::Input>::new();
-
-    let _keys = window_event_listener(ev::keydown, move |e| {
-        let typing = e
-            .target()
-            .and_then(|t| wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(t).ok())
-            .is_some_and(|el| {
-                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA") || el.has_attribute("contenteditable")
-            });
-        let ctrl = e.ctrl_key() || e.meta_key();
-        let key = e.key().to_lowercase();
-        let focus_search = || {
-            if let Some(input) = search.get_untracked() {
-                let _ = input.focus();
-                input.select();
-            }
-        };
-        match (ctrl, e.shift_key(), key.as_str()) {
-            (false, _, "/") if !typing => {
+    let keys = window_event_listener(ev::keydown, move |e| {
+        let mod_key = e.ctrl_key() || e.meta_key();
+        match e.key().to_lowercase().as_str() {
+            "k" if mod_key => {
                 e.prevent_default();
-                focus_search();
+                app.palette.update(|p| *p = !*p);
             }
-            (true, false, "k") => {
-                e.prevent_default();
-                focus_search();
-            }
-            (true, false, "b") => {
+            "b" if mod_key => {
                 e.prevent_default();
                 prefs.toggle_sidebar();
             }
-            (true, true, "l") => {
+            "l" if mod_key && e.shift_key() => {
                 e.prevent_default();
                 prefs.toggle_theme();
             }
-            (false, _, "escape") if typing => {
-                if let Some(input) = search.get_untracked() {
-                    let _ = input.blur();
-                }
+            "/" if !mod_key && !dom::typing() => {
+                e.prevent_default();
+                app.palette.set(true);
             }
             _ => {}
         }
     });
+    on_cleanup(move || keys.remove());
+
+    // A new page starts at the top.
+    let location = use_location();
+    let content = NodeRef::<leptos::html::Main>::new();
+    Effect::new(move |_| {
+        location.pathname.track();
+        if let Some(el) = content.get() {
+            el.set_scroll_top(0);
+        }
+    });
 
     view! {
-        <div class="shell" class:collapsed=move || prefs.sidebar_collapsed()>
+        <div class="shell" class:rail=move || prefs.with(|s| s.sidebar_collapsed)>
             <Sidebar />
             <div class="main">
-                <TopBar search=search />
-                <main class="content">
+                <TopBar />
+                <main class="content" node_ref=content>
                     <div class="content-inner">{children()}</div>
                 </main>
             </div>
+            <Show when=move || app.palette.get()><Palette /></Show>
             <ToastHost />
         </div>
     }
@@ -77,153 +72,89 @@ pub fn Shell(children: Children) -> impl IntoView {
 fn Sidebar() -> impl IntoView {
     let prefs = use_prefs();
     let location = use_location();
-    let current = Memo::new(move |_| location.pathname.with(|p| Page::from_path(p)));
+    let current = Memo::new(move |_| Page::from_path(&location.pathname.get()));
     let closed = RwSignal::new(HashSet::<&'static str>::new());
-    let dark = move || prefs.theme() == Theme::Dark;
+    let rail = move || prefs.with(|s| s.sidebar_collapsed);
 
-    let groups = GROUPS
-        .iter()
-        .map(|group| {
-            let label = group.label;
-            let is_closed = move || closed.with(|c| c.contains(label));
-            let toggle = move |_| {
-                closed.update(|c| {
+    // On the narrow rail the words are hidden, so each icon names itself in a tooltip.
+    let item = move |page: Page| view! {
+        <a
+            class="nav-item"
+            href=page.href()
+            aria-current=move || (current.get() == page).then_some("page")
+            aria-label=page.title()
+            data-tip=move || rail().then(|| page.title())
+            data-tip-side="right"
+        >
+            <Icon name=page.icon() />
+            <span>{page.title()}</span>
+        </a>
+    };
+    let groups = GROUPS.iter().map(|g| {
+        let label = g.label;
+        let is_closed = move || closed.with(|c| c.contains(label));
+        view! {
+            <div class="nav-group" class:closed=is_closed>
+                <button class="nav-label" aria-expanded=move || (!is_closed()).to_string() on:click=move |_| closed.update(|c| {
                     if !c.remove(label) {
                         c.insert(label);
                     }
-                })
-            };
-            let items = group
-                .pages
-                .iter()
-                .map(|&page| {
-                    view! {
-                        <a
-                            class="nav-item"
-                            href=page.href()
-                            aria-current=move || (current.get() == page).then_some("page")
-                        >
-                            <Icon name=page.icon() />
-                            <span>{page.title()}</span>
-                        </a>
-                    }
-                })
-                .collect_view();
-            view! {
-                <div class="nav-group" class:closed=is_closed>
-                    <button class="nav-label" on:click=toggle aria-expanded=move || (!is_closed()).to_string()>
-                        <span>{label}</span>
-                        <Icon name=IconName::Chevron small=true />
-                    </button>
-                    <div class="nav-items">
-                        <div>{items}</div>
-                    </div>
-                </div>
-            }
-        })
-        .collect_view();
+                })>
+                    <span>{label}</span>
+                    <Icon name=IconName::Chevron small=true />
+                </button>
+                <div class="nav-items"><div>{g.pages.iter().map(|p| item(*p)).collect_view()}</div></div>
+            </div>
+        }
+    }).collect_view();
 
     view! {
-        <aside class="sidebar" aria-hidden=move || prefs.sidebar_collapsed().to_string()>
-            <div class="sidebar-inner">
-                <a class="brand" href="/">
-                    <Logo />
-                    <span>"Kesteral"</span>
-                </a>
-                <nav class="nav">{groups}</nav>
-                <div class="sidebar-foot">
-                    <button class="foot-link" on:click=move |_| open_data_folder()>
-                        <Icon name=IconName::Folder small=true />
-                        <span>"Open data folder"</span>
-                    </button>
-                    <label class="switch-row">
-                        <span>"Dark theme"</span>
-                        <button
-                            class="switch"
-                            role="switch"
-                            aria-label="Dark theme"
-                            aria-checked=move || dark().to_string()
-                            on:click=move |_| prefs.toggle_theme()
-                        ></button>
-                    </label>
-                </div>
+        <aside class="sidebar">
+            <a class="brand" href="/" aria-label="Kesteral, go to Dashboard">
+                <Logo />
+                <span>"Kesteral"</span>
+            </a>
+            <nav class="nav" aria-label="Pages">{groups}</nav>
+            <div class="sidebar-foot">
+                {item(Page::Settings)}
+                <Switch label="Dark theme" on=Signal::derive(move || prefs.with(|s| s.theme == Theme::Dark)) on_change=move |_| prefs.toggle_theme() />
             </div>
         </aside>
     }
 }
 
-fn open_data_folder() {
-    leptos::task::spawn_local(async {
-        if let Err(e) = crate::api::open_data_folder().await {
-            web_sys::console::warn_1(&e.into());
-        }
-    });
-}
-
 #[component]
-fn TopBar(search: NodeRef<html::Input>) -> impl IntoView {
+fn TopBar() -> impl IntoView {
+    let app = use_app();
     let prefs = use_prefs();
     let location = use_location();
-    let page = Memo::new(move |_| location.pathname.with(|p| Page::from_path(p)));
-    let crumb = use_crumb();
-    let navigate = use_navigate();
-    let tip = move || {
-        if prefs.sidebar_collapsed() {
-            "Show sidebar (Ctrl B)"
-        } else {
-            "Hide sidebar (Ctrl B)"
-        }
-    };
-
+    let page = Memo::new(move |_| Page::from_path(&location.pathname.get()));
+    let tip = Signal::derive(move || {
+        if prefs.with(|s| s.sidebar_collapsed) { "Show sidebar (Ctrl B)".to_string() } else { "Hide sidebar (Ctrl B)".to_string() }
+    });
     view! {
         <header class="topbar">
-            <button
-                class="btn icon-only"
-                data-tip=tip
-                data-tip-side="start"
-                aria-label=tip
-                on:click=move |_| prefs.toggle_sidebar()
-            >
-                <Icon name=IconName::Sidebar />
-            </button>
+            <IconButton icon=IconName::Sidebar label=tip on_click=move || prefs.toggle_sidebar() side="start" />
             <nav class="crumbs" aria-label="Breadcrumb">
                 <span>"Kesteral"</span>
-                <span class="sep">"/"</span>
-                {move || match crumb.0.get() {
-                    Some(extra) => view! {
+                <span class="sep" aria-hidden="true">"/"</span>
+                {move || match app.crumb.get() {
+                    Some(name) => view! {
                         <a href=page.get().href()>{page.get().title()}</a>
-                        <span class="sep">"/"</span>
-                        <span class="here">{extra}</span>
+                        <span class="sep" aria-hidden="true">"/"</span>
+                        <span class="here">{name}</span>
                     }.into_any(),
                     None => view! { <span class="here">{page.get().title()}</span> }.into_any(),
                 }}
             </nav>
-            <div class="topbar-right">
-                <label class="search">
-                    <Icon name=IconName::Search small=true />
-                    <input
-                        node_ref=search
-                        type="search"
-                        placeholder="Search people"
-                        aria-label="Search people"
-                        spellcheck="false"
-                        on:keydown=move |e| {
-                            if e.key() == "Enter" {
-                                let input = event_target::<web_sys::HtmlInputElement>(&e);
-                                let text = input.value().trim().to_string();
-                                input.set_value("");
-                                let _ = input.blur();
-                                let q = String::from(js_sys::encode_uri_component(&text));
-                                navigate(&format!("/people?q={q}"), Default::default());
-                            }
-                        }
-                    />
-                    <span class="kbd">"/"</span>
-                </label>
-                <span class="avatar" aria-hidden="true">
-                    <Icon name=IconName::User />
-                </span>
-            </div>
+            <button class="search-pill" aria-haspopup="dialog" on:click=move |_| app.palette.set(true)>
+                <Icon name=IconName::Search small=true />
+                <span>"Search everything"</span>
+                <kbd>"/"</kbd>
+            </button>
+            <a class="avatar" href="/settings" aria-label="Settings" data-tip="Settings" data-tip-side="end">
+                <Icon name=IconName::User small=true />
+            </a>
         </header>
     }
 }

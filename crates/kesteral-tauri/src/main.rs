@@ -5,9 +5,11 @@ mod protocol;
 mod state;
 mod usersearch;
 
+use std::time::Duration;
+
 use kesteral_core::models::{Settings, Theme};
 use kesteral_core::paths::DataPaths;
-use kesteral_core::{db, files, settings};
+use kesteral_core::{db, files, settings, trash};
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
@@ -19,54 +21,78 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| focus_main(app)))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
-        .register_uri_scheme_protocol("kesteral", protocol::handle)
+        .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol("kesteral", protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::get_dashboard,
-            commands::get_double_check,
-            commands::get_settings,
-            commands::save_settings,
+            commands::map_pins,
+            commands::get_profile,
+            commands::change_log,
+            commands::person_history,
             commands::list_people,
-            commands::get_person,
+            commands::all_tags,
             commands::create_person,
             commands::update_person,
-            commands::delete_person,
+            commands::delete_people,
             commands::set_pinned,
             commands::set_tags,
-            commands::all_tags,
-            commands::list_points,
-            commands::add_point,
+            commands::add_tag,
+            commands::not_sure,
+            commands::add_points,
             commands::update_point,
+            commands::rate_point,
             commands::delete_point,
-            commands::list_notes,
             commands::create_note,
             commands::update_note,
             commands::delete_note,
+            commands::get_graph,
+            commands::relations,
             commands::are_connected,
+            commands::add_connection,
+            commands::update_connection,
+            commands::delete_connection,
             commands::connect_from_note,
-            commands::list_person_files,
             commands::list_files,
             commands::file_info,
             commands::update_file_link,
             commands::set_avatar,
-            commands::remove_file,
             commands::set_file_voice,
-            commands::convert_to_mp3,
-            commands::read_text_file,
+            commands::remove_files,
+            commands::search,
+            commands::saved_searches,
+            commands::save_search,
+            commands::forget_search,
+            commands::find_doubles,
+            commands::not_a_double,
+            commands::combine,
+            commands::list_trash,
+            commands::restore_trash,
+            commands::empty_trash,
+            commands::get_settings,
+            commands::save_settings,
             commands::add_files_from_paths,
             commands::upload_file,
-            commands::open_link,
+            commands::convert_to_mp3,
+            commands::read_text_file,
             commands::open_file_externally,
+            commands::save_file_copy,
+            commands::data_folder,
+            commands::open_link,
+            commands::list_backups,
+            commands::create_backup,
+            commands::restore_backup,
+            commands::export_people,
+            commands::import_people,
             commands::user_search,
             commands::stop_user_search,
-            commands::data_folder,
         ])
         .setup(|app| {
             let paths = data_paths(app.handle())?;
             paths.ensure()?;
             let conn = db::open(&paths.db(), &paths.backups())?;
-            // Older files of a type the app now understands (such as audio) get recognised.
-            let _ = files::refresh_unknown_types(&conn, &paths);
             let saved = settings::load(&paths.settings());
+            // Ready before the window exists, so its first question always gets an answer.
+            app.manage(AppState::new(paths, conn, saved.clone())?);
 
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Kesteral")
@@ -77,7 +103,8 @@ fn main() {
                 .initialization_script(boot_script(&saved))
                 .build()?;
 
-            app.manage(AppState::new(paths, conn, saved));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || housekeeping(&handle));
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -92,6 +119,21 @@ fn main() {
     }
 }
 
+/// Quiet chores once the window is up: tidying, then scheduled backups for as long as the app runs.
+fn housekeeping(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    std::thread::sleep(Duration::from_secs(5));
+    let _ = files::refresh_unknown_types(&state.write(), &state.paths);
+    let _ = trash::expire(&state.write());
+    let _ = commands::clean_up(&state);
+    loop {
+        if let Err(e) = commands::scheduled_backup(&state) {
+            eprintln!("The scheduled backup failed: {e}");
+        }
+        std::thread::sleep(Duration::from_secs(30 * 60));
+    }
+}
+
 fn data_paths(app: &AppHandle) -> Result<DataPaths, Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
     let exe_dir = exe.parent().ok_or("The program folder can't be found.")?;
@@ -102,9 +144,7 @@ fn data_paths(app: &AppHandle) -> Result<DataPaths, Box<dyn std::error::Error>> 
 /// Writes everything to the database file before the process ends.
 fn flush(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
-        if let Ok(conn) = state.db.lock() {
-            let _ = db::checkpoint(&conn);
-        }
+        let _ = db::checkpoint(&state.write());
     }
 }
 
@@ -130,34 +170,19 @@ fn fatal(message: &str) {
     std::process::exit(1);
 }
 
-/// Matches `--bg` in tokens.css so the window never flashes the wrong color.
+/// Matches `--bg` in tokens.css, so the window never flashes the wrong color.
 fn background(theme: Theme) -> Color {
     match theme {
         Theme::Dark => Color(0x0A, 0x0A, 0x0B, 0xFF),
-        Theme::Light => Color(0xFA, 0xFA, 0xFB, 0xFF),
+        Theme::Light => Color(0xF6, 0xF6, 0xF8, 0xFF),
     }
 }
 
-/// Applies the saved theme before first paint and hands the settings to the UI.
-/// Release builds also turn off the browser's own menu and reload/print keys, which don't belong in an app.
+/// Applies the saved theme before the first paint and hands the settings to the UI. Release builds
+/// also turn off the browser's own menu and reload/print keys, which don't belong in an app.
 fn boot_script(s: &Settings) -> String {
     let json = serde_json::to_string(s).unwrap_or_else(|_| "{}".into());
-    let lockdown = if cfg!(debug_assertions) {
-        ""
-    } else {
-        "document.addEventListener('contextmenu', function (e) {
-           var t = e.target;
-           var editable = t && (t.closest('input, textarea, [contenteditable]') || (window.getSelection() + '').length);
-           if (!editable) e.preventDefault();
-         });
-         document.addEventListener('keydown', function (e) {
-           var k = (e.key || '').toLowerCase();
-           var mod = e.ctrlKey || e.metaKey;
-           if (k === 'f5' || (mod && (k === 'r' || k === 'p' || k === 'u' || k === 'j')) || (mod && e.shiftKey && k === 'i')) {
-             e.preventDefault();
-           }
-         }, true);"
-    };
+    let lockdown = if cfg!(debug_assertions) { "" } else { include_str!("lockdown.js") };
     format!(
         "window.__KESTERAL_SETTINGS__ = {json};
          (function () {{
@@ -167,8 +192,8 @@ fn boot_script(s: &Settings) -> String {
            }};
            set();
            document.addEventListener('readystatechange', set);
-           {lockdown}
-         }})();",
-        theme = s.theme.as_str()
+         }})();
+         {lockdown}",
+        theme = s.theme.as_db()
     )
 }

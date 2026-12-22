@@ -68,6 +68,11 @@ pub fn mentioned_ids(src: &str) -> Vec<i64> {
     out
 }
 
+/// Points every link to person `from` at person `to` instead, for when two profiles are combined.
+pub fn retarget(src: &str, from: i64, to: i64) -> String {
+    src.replace(&format!("({PERSON_LINK}{from})"), &format!("({PERSON_LINK}{to})"))
+}
+
 /// The `@` being typed just before the caret, as (where the `@` is, what follows it).
 /// It must start a word and the text after it may not span lines.
 pub fn mention_query(text: &str, caret: usize) -> Option<(usize, String)> {
@@ -127,6 +132,7 @@ mod tests {
         let note = format!("Met {m} and {} and {m} again", mention("Bo", 3));
         assert!(to_html(&note).contains("href=\"#person-12\""));
         assert_eq!(mentioned_ids(&note), vec![12, 3]);
+        assert_eq!(mentioned_ids(&retarget(&note, 12, 5)), vec![5, 3]);
         assert_eq!(person_link_id("#person-x"), None);
         assert_eq!(person_link_id("https://a.com"), None);
     }

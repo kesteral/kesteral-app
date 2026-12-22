@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::models::PointKind;
+use crate::kinds::PointKind;
 
 pub const COUNTRY: &str = "country";
 pub const STATE: &str = "state";
@@ -20,6 +20,8 @@ pub const DISPLAY_NAME: &str = "display_name";
 pub const URL: &str = "url";
 pub const LOGIN: &str = "login";
 pub const PASSWORD: &str = "password";
+/// When an event happened: `2019`, `2019-05` or `2019-05-21`.
+pub const DATE: &str = "date";
 
 /// Every key a kind may keep in `extra`; anything else is dropped.
 pub fn allowed_keys(kind: PointKind) -> &'static [&'static str] {
@@ -29,6 +31,7 @@ pub fn allowed_keys(kind: PointKind) -> &'static [&'static str] {
         PointKind::Height => &[AMOUNT, UNIT, FEET, INCHES],
         PointKind::Weight => &[AMOUNT, UNIT],
         PointKind::Account => &[USER_ID, DISPLAY_NAME, URL, LOGIN, PASSWORD],
+        PointKind::Event => &[DATE],
         _ => &[],
     }
 }
@@ -141,6 +144,17 @@ pub fn normalize(
     Ok((value, extra))
 }
 
+/// Days until the next time this `YYYY-MM-DD` birthday comes around; 0 means today.
+pub fn days_until(birthday: &str, today: (i32, u32, u32)) -> Option<i64> {
+    let mut it = birthday.trim().splitn(3, '-').skip(1);
+    let (m, d): (u32, u32) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let now = crate::time::days_from_civil(today.0, today.1, today.2);
+    (today.0..=today.0 + 1).map(|y| crate::time::days_from_civil(y, m, d) - now).find(|n| *n >= 0)
+}
+
 /// Whole years between a `YYYY-MM-DD` birthday and today's `(year, month, day)`.
 pub fn age(birthday: &str, today: (i32, u32, u32)) -> Option<u32> {
     let mut it = birthday.trim().splitn(3, '-');
@@ -222,6 +236,20 @@ mod tests {
         let (v, e) = normalize(PointKind::Email, " a@b.c ", &map(&[("city", "x")])).unwrap();
         assert_eq!(v, "a@b.c");
         assert!(e.is_empty());
+    }
+
+    #[test]
+    fn birthdays_come_around() {
+        assert_eq!(days_until("1990-12-25", (2026, 12, 22)), Some(3));
+        assert_eq!(days_until("1990-12-22", (2026, 12, 22)), Some(0));
+        assert_eq!(days_until("1990-01-01", (2026, 12, 22)), Some(10));
+        assert_eq!(days_until("1990", (2026, 12, 22)), None);
+    }
+
+    #[test]
+    fn events_keep_their_date() {
+        let (_, e) = normalize(PointKind::Event, "Moved", &map(&[("date", " 2019-05 "), ("city", "x")])).unwrap();
+        assert_eq!(e, map(&[("date", "2019-05")]));
     }
 
     #[test]
